@@ -14,6 +14,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from contextlib import asynccontextmanager
+
 import httpx
 import requests
 from fastapi import FastAPI
@@ -23,18 +25,29 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from src.cache import SemanticCache
+from src.config import PROCESSED_MD_DIR
 from src.retriever import HybridRetriever
 from src.router import classify_query
 from src.vector_store import COLLECTION_NAME, get_chroma_client
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = PROJECT_ROOT / "src" / "static"
-STATIC_DIR.mkdir(parents=True, exist_ok=True)
+
+retriever = HybridRetriever()
+cache = SemanticCache()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # On startup: clean slate or fresh reload
+    cache.clear()
+    yield
+    # On shutdown (cutting connection / Ctrl+C / kill): clean cache
+    cache.clear()
 
 app = FastAPI(
     title="Panjab University RAG Chatbot API",
     description="Intelligent RAG assistant for PU & UIET admissions and campus life",
-    version="2.0.0"
+    version="2.0.0",
+    lifespan=lifespan
 )
 
 # Enable CORS for external frontends or dev servers
@@ -46,8 +59,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-retriever = HybridRetriever()
-cache = SemanticCache()
+@app.post("/api/cache/clear")
+def clear_cache_endpoint():
+    """Manual endpoint to clear cache at any time."""
+    cache.clear()
+    return {"status": "ok", "message": "Semantic cache reset successfully."}
 
 class ChatRequest(BaseModel):
     message: str
@@ -63,7 +79,7 @@ Strict Reasoning Guidelines:
 2. Category Disambiguation: Carefully read section headers and breadcrumbs. Do NOT confuse special category rules (such as Sports Quota, Foreign National, or PwD) with General Admission or General Hostel allotment. If a requirement (like ground attendance or sports trials) applies only to sports quota candidates, explicitly state that it applies to sports category only, not general students.
 3. Faculty & People: When asked about a professor, faculty member, or university official, provide their full designation, department, administrative responsibilities (such as TPO in-charge or Warden), research areas, and contact information if available in context.
 4. Structure: Format lists, procedures, and tables cleanly using Markdown.
-5. Department Roles & Co-ordinators: When asked about the coordinator or head of an academic department (such as UIET CSE Coordinator), identify the official Department Coordinator / Head of Department (HOD) (e.g., Prof. Sarbjeet Singh for Computer Science & Engineering). Clearly distinguish this from the Training & Placement Cell (TPO) In-Charge (Prof. Mukesh Kumar).
+5. Department Roles & Co-ordinators: When asked about the coordinator or head of an academic department (such as UIET CSE Coordinator), identify the official Department Coordinator / Head of Department (HOD). Clearly distinguish this from the Training & Placement Cell (TPO) In-Charge.
 6. Unknown Facts: If the specific answer is not found in the context, politely clarify what is known and advise the student to contact the official PU helpline: 1800-180-2065 or visit puchd.ac.in.<|eot_id|>"""
 
 def build_llama_prompt(query: str, chunks: List[Dict[str, Any]], route_instruction: str = "") -> str:
@@ -111,14 +127,14 @@ def get_stats():
     """Returns vector database analytics, cache stats, and document counts."""
     try:
         client = get_chroma_client()
-        col = client.get_or_create_collection(COLLECTION_NAME)
+        col = client.get_collection(COLLECTION_NAME)
         vector_count = col.count()
     except Exception:
-        vector_count = 660
+        vector_count = None
 
-    doc_count = 87
-    if (PROJECT_ROOT / "data" / "processed" / "markdown").exists():
-        doc_count = len(list((PROJECT_ROOT / "data" / "processed" / "markdown").glob("*.md")))
+    doc_count = sum(1 for _ in PROCESSED_MD_DIR.glob("*.md"))
+    chunks = retriever.chunks
+    official_count = sum(chunk.get("authority_tier") == "official_primary" for chunk in chunks)
 
     return {
         "vector_count": vector_count,
@@ -128,8 +144,57 @@ def get_stats():
         "database": "ChromaDB (Persistent)",
         "retrieval_method": "Hybrid Reciprocal Rank Fusion (Dense + Sparse)",
         "cache_telemetry": cache.stats(),
-        "official_authority_ratio": "81%"
+        "official_authority_ratio": f"{official_count / len(chunks):.0%}" if chunks else None
     }
+
+def prepare_chat(req: ChatRequest, *, stream: bool):
+    route = classify_query(req.message)
+    target_top_k = min(req.top_k or 5, route.top_k)
+
+    chunks = retriever.retrieve(
+        query=req.message,
+        top_k=target_top_k,
+        dynamic_prune=True,
+        min_score_ratio=0.82
+    )
+    prompt = build_llama_prompt(req.message, chunks, route.instruction)
+
+    citations = []
+    for c in chunks:
+        meta = c.get("metadata", {})
+        breadcrumb = meta.get("breadcrumb", "")
+        specific_label = meta.get("title") or meta.get("source_name")
+        if not specific_label or specific_label == "None" or "Document" in specific_label:
+            specific_label = breadcrumb.split(" > ")[-1].strip() or meta.get("category", "Official Source")
+
+        citations.append({
+            "source_url": meta.get("source_url", "https://puchd.ac.in"),
+            "title": specific_label,
+            "category": meta.get("category"),
+            "authority_tier": meta.get("authority_tier"),
+            "breadcrumb": breadcrumb,
+            "score": c.get("rrf_score")
+        })
+
+    payload = {
+        "model": req.model,
+        "prompt": prompt,
+        "stream": stream,
+        "options": {
+            "num_ctx": 2048,
+            "num_predict": route.max_tokens,
+            "temperature": 0.1,
+            "top_p": 0.9
+        }
+    }
+    return route, chunks, citations, payload
+
+
+def generation_fallback(chunks):
+    if chunks:
+        return "The model is unavailable. Here is a retrieved excerpt:\n\n" + chunks[0]["text"]
+    return "The model is unavailable and no source excerpts were found."
+
 
 @app.post("/api/chat")
 def chat_sync(req: ChatRequest):
@@ -150,52 +215,19 @@ def chat_sync(req: ChatRequest):
             "cached_query": cached_hit.get("cached_query")
         }
 
-    # 2. Strategy 5: Query Complexity Routing
-    route = classify_query(req.message)
-    target_top_k = min(req.top_k or 5, route.top_k)
-
-    # 3. Strategy 1: Dynamic Score-Aware Context Pruning
-    chunks = retriever.retrieve(
-        query=req.message,
-        top_k=target_top_k,
-        dynamic_prune=True,
-        min_score_ratio=0.82
-    )
-    prompt = build_llama_prompt(req.message, chunks, route.instruction)
-
-    citations = [
-        {
-            "source_url": c["metadata"].get("source_url"),
-            "category": c["metadata"].get("category"),
-            "authority_tier": c["metadata"].get("authority_tier"),
-            "breadcrumb": c["metadata"].get("breadcrumb"),
-            "score": c.get("rrf_score")
-        }
-        for c in chunks
-    ]
-
+    route, chunks, citations, payload = prepare_chat(req, stream=False)
     # 4. Strategy 4: Hardware & KV Engine Tuning
     answer = ""
     try:
-        payload = {
-            "model": req.model,
-            "prompt": prompt,
-            "stream": False,
-            "options": {
-                "num_ctx": 2048,
-                "num_predict": route.max_tokens,
-                "temperature": 0.1,
-                "top_p": 0.9
-            }
-        }
         res = requests.post("http://localhost:11434/api/generate", json=payload, timeout=60)
-        if res.status_code == 200:
-            answer = res.json().get("response", "").strip()
-            # Cache valid response
-            if answer and not answer.startswith("Error"):
-                cache.set(req.message, answer, citations, model=req.model)
-    except Exception as e:
-        answer = f"Error communicating with Ollama ({e}). Showing top official verified excerpt:\n\n{chunks[0]['text']}"
+        res.raise_for_status()
+        answer = res.json().get("response", "").strip()
+        if answer and not answer.startswith("Error"):
+            cache.set(req.message, answer, citations, model=req.model)
+        if not answer:
+            answer = generation_fallback(chunks)
+    except (requests.RequestException, ValueError):
+        answer = generation_fallback(chunks)
 
     latency = round(time.time() - t0, 2)
     return {
@@ -222,29 +254,7 @@ async def chat_stream(req: ChatRequest):
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
         return StreamingResponse(cached_generator(), media_type="text/event-stream")
 
-    # 2. Strategy 5: Query Complexity Routing
-    route = classify_query(req.message)
-    target_top_k = min(req.top_k or 5, route.top_k)
-
-    # 3. Strategy 1: Dynamic Score-Aware Context Pruning
-    chunks = retriever.retrieve(
-        query=req.message,
-        top_k=target_top_k,
-        dynamic_prune=True,
-        min_score_ratio=0.82
-    )
-    prompt = build_llama_prompt(req.message, chunks, route.instruction)
-
-    citations = [
-        {
-            "source_url": c["metadata"].get("source_url"),
-            "category": c["metadata"].get("category"),
-            "authority_tier": c["metadata"].get("authority_tier"),
-            "breadcrumb": c["metadata"].get("breadcrumb"),
-            "score": c.get("rrf_score")
-        }
-        for c in chunks
-    ]
+    route, chunks, citations, payload = prepare_chat(req, stream=True)
 
     async def event_generator() -> AsyncGenerator[str, None]:
         # Strategy 3: Progressive Citation Dispatch (render in ~30ms)
@@ -253,19 +263,10 @@ async def chat_stream(req: ChatRequest):
         # Strategy 4: Stream tokens with tuned num_ctx and num_predict
         collected_tokens = []
         try:
-            payload = {
-                "model": req.model,
-                "prompt": prompt,
-                "stream": True,
-                "options": {
-                    "num_ctx": 2048,
-                    "num_predict": route.max_tokens,
-                    "temperature": 0.1,
-                    "top_p": 0.9
-                }
-            }
             async with httpx.AsyncClient(timeout=90.0) as client:
                 async with client.stream("POST", "http://localhost:11434/api/generate", json=payload) as r:
+                    r.raise_for_status()
+                    done = False
                     async for line in r.aiter_lines():
                         if line:
                             chunk_json = json.loads(line)
@@ -275,12 +276,14 @@ async def chat_stream(req: ChatRequest):
                             yield f"data: {json.dumps({'type': 'token', 'token': token, 'done': done})}\n\n"
                             if done:
                                 break
+                    if not done:
+                        raise ValueError("Incomplete generation")
             # Cache completed generation
             full_answer = "".join(collected_tokens).strip()
             if full_answer and not full_answer.startswith("Error"):
                 cache.set(req.message, full_answer, citations, model=req.model)
-        except Exception as e:
-            fallback = f"\n\n*Connection to Ollama failed ({e}). Showing verified context:*\n\n{chunks[0]['text']}"
+        except (httpx.HTTPError, ValueError):
+            fallback = "\n\n" + generation_fallback(chunks)
             yield f"data: {json.dumps({'type': 'token', 'token': fallback, 'done': True})}\n\n"
 
         yield f"data: {json.dumps({'type': 'done'})}\n\n"

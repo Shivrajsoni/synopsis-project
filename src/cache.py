@@ -162,6 +162,21 @@ class SemanticCache:
             self._save_cache()
             logger.info(f"Cached query: '{query_clean}' (Total entries: {len(self.queries)})")
 
+    def clear(self):
+        """Clears all in-memory and persisted cache entries."""
+        with self.lock:
+            self.queries.clear()
+            self.vectors.clear()
+            self.payloads.clear()
+            self.hits = 0
+            self.misses = 0
+            if self.cache_file.exists():
+                try:
+                    self.cache_file.write_text("[]", encoding="utf-8")
+                except Exception as e:
+                    logger.warning(f"Failed to reset cache file: {e}")
+            logger.info("Semantic cache successfully cleared!")
+
     def stats(self) -> Dict[str, Any]:
         """Returns cache telemetry."""
         total_lookups = self.hits + self.misses
