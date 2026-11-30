@@ -168,3 +168,21 @@ def test_secret_is_rejected_before_creating_saved_chat(client, monkeypatch):
     reply = client.post("/api/chat/stream", json={"message": "password: example-test-secret", "save": True})
     assert reply.status_code == 422
     assert "example-test-secret" not in reply.text
+
+
+def test_widget_assets_and_embedding_policy(client, monkeypatch):
+    from src import server
+
+    response = client.get("/widget")
+    assert response.status_code == 200
+    assert "frame-ancestors 'self'" in response.headers["content-security-policy"]
+    assert "/static/chat.css" in response.text
+    assert "cdn.tailwindcss.com" not in response.text
+    assert client.get("/static/embed.js").status_code == 200
+    assert client.get("/static/vendor/purify.js").status_code == 200
+    assert client.get("/static/index.html").status_code == 404
+    monkeypatch.setenv("PU_WIDGET_PARENT_ORIGINS", "https://university.example.edu")
+    assert server.frame_ancestors() == "'self' https://university.example.edu"
+    monkeypatch.setenv("PU_WIDGET_PARENT_ORIGINS", "https://university.example.edu/path")
+    with pytest.raises(ValueError):
+        server.frame_ancestors()

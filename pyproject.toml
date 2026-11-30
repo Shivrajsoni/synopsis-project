@@ -86,3 +86,6 @@ executionEnvironments = [
 where = ["."]
 include = ["src*"]
 
+
+[tool.setuptools.package-data]
+src = ["static/*.js", "static/*.css", "static/vendor/*", "templates/*.html"]

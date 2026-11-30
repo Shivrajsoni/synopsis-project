@@ -254,3 +254,15 @@ where created_at >= now() - interval '7 days';
 Run the held-out retrieval evaluation on both snapshots with `--cases evals/pu_heldout.jsonl --hybrid --serving`, plus the appropriate candidate `--chunks` and `--index-dir`. Then run `python -m src.answer_eval --base-url http://127.0.0.1:8002` against a private candidate server. A signed-in pilot can use a short-lived test account token through `PU_EVAL_ACCESS_TOKEN`. The answer runner scores expected terms, outcome, and the exact PDF page. Human review is still needed to judge whether each citation actually supports the sentence.
 
 Before inviting students, walk through a saved chat on mobile, stop and retry a slow answer, open the PDF source, and submit one issue category. Review the aggregate counts and the case-level report before promoting a corpus snapshot.
+
+## 10. Embed the PU Assistant in the university site
+
+The root URL is an integration preview. The host page loads a small launcher, and the assistant itself loads inside an iframe when a visitor opens it. Add this script once to the university site template, using the HTTPS origin where the assistant is deployed.
+
+```html
+<script defer src="https://assistant.example.edu/static/embed.js"></script>
+```
+
+The floating **Ask PU** button is provided by the script. An existing site button can open the same widget with the `data-pu-assistant-open` attribute. Use `PU_WIDGET_PARENT_ORIGINS` to list the exact HTTPS host origins permitted to embed `/widget`. The preview works from the assistant’s own origin without extra configuration. Add the assistant’s HTTPS `/widget` URL to the dedicated Supabase project's redirect allowlist for email confirmation. A same-site deployment, such as an assistant subdomain of the university site, is recommended for dependable browser session storage.
+
+The launcher uses a shadow root so host styles do not change its controls. The iframe isolates the chat from host markup, and its frame policy restricts which sites can embed it. Host CSP must allow the assistant origin for the embed script, stylesheet and frame. The widget serves pinned local builds of Marked 18.3.0, DOMPurify 3.5.0, and Supabase JS 2.120.0, with licenses in `src/static/vendor/`. Review these pins during dependency updates.

@@ -35,6 +35,7 @@ from src.router import classify_query
 from src.vector_store import COLLECTION_NAME, get_chroma_client
 
 STATIC_DIR = PROJECT_ROOT / "src" / "static"
+TEMPLATE_DIR = PROJECT_ROOT / "src" / "templates"
 
 def load_retriever() -> HybridRetriever:
     configured_snapshot = os.getenv("PU_CORPUS_SNAPSHOT")
@@ -413,10 +414,39 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 @app.get("/", response_class=HTMLResponse)
 def serve_index():
-    index_file = STATIC_DIR / "index.html"
-    if index_file.exists():
-        return HTMLResponse(content=index_file.read_text(encoding="utf-8"))
-    return HTMLResponse("<h1>Frontend loading...</h1>")
+    return HTMLResponse((TEMPLATE_DIR / "preview.html").read_text(encoding="utf-8"))
+
+
+def frame_ancestors() -> str:
+    origins = ["'self'"]
+    for value in os.getenv("PU_WIDGET_PARENT_ORIGINS", "").split(","):
+        value = value.strip()
+        if not value:
+            continue
+        parts = urlsplit(value)
+        if (
+            parts.scheme != "https" or not parts.hostname or parts.username or parts.password
+            or parts.path not in ("", "/") or parts.query or parts.fragment
+            or not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]+)?", parts.netloc)
+        ):
+            raise ValueError("PU_WIDGET_PARENT_ORIGINS accepts only explicit HTTPS origins.")
+        origins.append(f"https://{parts.netloc}")
+    return " ".join(origins)
+
+
+WIDGET_FRAME_ANCESTORS = frame_ancestors()
+
+
+@app.get("/widget", response_class=HTMLResponse)
+def serve_widget():
+    return HTMLResponse((TEMPLATE_DIR / "widget.html").read_text(encoding="utf-8"), headers={
+        "Content-Security-Policy": (
+            f"frame-ancestors {WIDGET_FRAME_ANCESTORS}; script-src 'self'; object-src 'none'; base-uri 'none'"
+        ),
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin",
+    })
+
 
 if __name__ == "__main__":
     import uvicorn

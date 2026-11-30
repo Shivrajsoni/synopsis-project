@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>PU Assistant · Panjab University</title>
+  <link rel="stylesheet" href="/static/chat.css">
+  <script defer src="/static/vendor/marked.js"></script>
+  <script defer src="/static/vendor/purify.js"></script>
+  <script defer src="/static/vendor/supabase.js"></script>
+  <script defer src="/static/chat.js"></script>
+</head>
+<body>
+  <main class="chat-shell">
+    <header class="chat-header">
+      <div class="identity">
+        <span class="university-mark" aria-hidden="true">PU</span>
+        <div>
+          <h1>PU Assistant</h1>
+          <p>Panjab University</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="history-mobile" class="header-button" type="button" aria-haspopup="dialog" hidden>Chats</button>
+        <button id="account-button" class="header-button" type="button" hidden>Sign in</button>
+        <button id="new-chat" class="icon-button" type="button" title="New chat" aria-label="New chat"><span aria-hidden="true">＋</span></button>
+        <button id="close-widget" class="icon-button" type="button" title="Close assistant" aria-label="Close assistant" hidden><span aria-hidden="true">×</span></button>
+      </div>
+    </header>
+
+    <div id="chat-messages" class="message-feed" tabindex="0" aria-label="Conversation"></div>
+    <template id="welcome-template">
+      <div class="welcome">
+        <div class="welcome-mark" aria-hidden="true">PU</div>
+        <h2>How can I help?</h2>
+        <p>Ask about admissions, exams, scholarships or campus life at Panjab University.</p>
+        <div class="suggestions" aria-label="Suggested questions">
+          <button type="button" data-question="Which entrance test is used for B.E. lateral entry at Panjab University?">Lateral-entry admissions <span aria-hidden="true">↗</span></button>
+          <button type="button" data-question="Where can I find Panjab University's official exam date sheets?">Exam date sheets <span aria-hidden="true">↗</span></button>
+          <button type="button" data-question="Where can I find the Panjab University hostel handbook?">Hostel handbook <span aria-hidden="true">↗</span></button>
+        </div>
+      </div>
+    </template>
+
+    <footer class="composer">
+      <div class="composer-status">
+        <span id="chat-status" role="status"></span>
+        <button id="stop-chat" type="button" hidden>Stop</button>
+        <button id="retry-chat" type="button" hidden>Retry</button>
+      </div>
+      <form id="chat-form">
+        <label class="visually-hidden" for="user-input">Ask a question</label>
+        <textarea id="user-input" rows="1" maxlength="6000" placeholder="Ask a question about PU…"></textarea>
+        <button type="submit" id="send-btn" aria-label="Send question" title="Send question"><span aria-hidden="true">↑</span></button>
+      </form>
+      <p class="composer-note">Check official notices for important dates and decisions.</p>
+    </footer>
+  </main>
+
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <form id="account-form">
+      <div class="dialog-heading"><h2 id="account-title">Your PU chats</h2><button type="button" class="dialog-close" aria-label="Close sign-in" data-close>×</button></div>
+      <p>Sign in to ask questions and keep your conversations.</p>
+      <label>Email <input name="email" type="email" autocomplete="email" required></label>
+      <label>Password <input name="password" type="password" minlength="6" autocomplete="current-password" required></label>
+      <p id="account-status" role="status"></p>
+      <div class="account-actions">
+        <button type="submit" value="sign-in" class="primary-button">Sign in</button>
+        <button type="submit" value="sign-up" class="secondary-button">Create account</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="saved-chats-dialog" aria-labelledby="history-title">
+    <div class="dialog-heading"><h2 id="history-title">Saved chats</h2><button type="button" class="dialog-close" aria-label="Close saved chats" data-close>×</button></div>
+    <div id="history-list" class="history-list"></div>
+  </dialog>
+  <p id="save-status" class="visually-hidden" role="status"></p>
+</body>
+</html>
