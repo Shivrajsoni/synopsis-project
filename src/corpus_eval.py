@@ -36,6 +36,11 @@ def evidence_matches(hit: dict, evidence: dict) -> bool:
     metadata = hit["metadata"]
     if source_identity(metadata.get("source_url", "")) != source_identity(evidence["url"]):
         return False
+    expected_page = evidence.get("page")
+    if expected_page and metadata.get("page") != expected_page and not re.search(
+        r"\bpage\s+" + str(expected_page) + r"\b", metadata.get("breadcrumb", ""), re.I
+    ):
+        return False
     passage = normalize_passage(hit["text"])
     return all(
         re.search(rf"(?<!\w){re.escape(normalize_passage(marker))}(?!\w)", passage)

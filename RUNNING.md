@@ -212,6 +212,45 @@ order by turns desc;
 
 Both chat endpoints share a sliding one-minute limit of 12 requests per client IP, a process-wide limit of 60 requests per minute, and four concurrent requests by default. Oversized chat bodies receive HTTP 413. Rate exhaustion returns HTTP 429 with `Retry-After`. A full concurrency budget returns HTTP 503. An active stream occupies its slot until completion or disconnect.
 
-Use the environment settings in `.env.example` to tune a local or single-worker pilot. The limiter keys on the ASGI client address. Configure trusted proxy handling explicitly when deploying behind a proxy. Use a shared rate store and a gateway spend cap before using multiple workers or public replicas.
+Use the environment settings in `.env.example` to tune a local or single-worker pilot. The limiter keys on the ASGI client address. Configure trusted proxy handling explicitly when deploying behind a proxy. The signed-in deployment adds durable quotas shared by workers on one host.
 
 The public answer cache and its reset endpoint were removed. The chat service rejects recognizable pasted secrets before retrieval or saved-chat creation. When retrieval has no passages, it asks for scope directly. This check is a first layer for common cases. Retrieved passages and prior turns are treated as untrusted text in the model prompt. Run the full-corpus evaluator separately from CI, which uses checked-in code and small fixtures without requiring the private local index.
+
+## 9. Signed-in free usage and release checks
+
+With the dedicated Supabase project and a Gemini free-tier key configured, run:
+
+```bash
+PU_PILOT_MODE=1 python -m src.run_pilot
+```
+
+Supabase verifies the account. The single-host deployment uses SQLite transactions to enforce quotas across processes. Keep all workers on the same host and point them to the same persistent `PU_QUOTA_DB` file. A failed quota write stops the request. Use a centralized store before deploying on multiple machines.
+
+| Scope | Per minute | Per UTC day |
+| --- | ---: | ---: |
+| Client IP | 10 | 60 |
+| Verified account | 4 | 20 |
+| All Gemini calls, including fallback attempts | 8 | 100 |
+
+These are application limits. Gemini also enforces the API project’s free-tier quotas. Changing app limits does not change Google’s quotas or enable billing. Limits use fixed minute and UTC-day windows. The existing per-process safeguards still cap concurrent streams and request size.
+
+The primary is `gemini-3.6-flash`, with `gemini-3.1-flash-lite` as the fallback. The server allows one fallback attempt on a retryable provider failure before any answer text has streamed. Auth failures and safety responses end the request without switching models. Both models use the same key, public evidence, and provider quota. The server records the model that produced the result.
+
+For direct connections, leave `PU_TRUSTED_PROXIES` empty. Behind a proxy, list only the trusted proxy addresses or subnets and ensure the proxy supplies the correct forwarding chain. The launcher rejects wildcard networks.
+
+Apply the pilot feedback migration before testing saved history with this build. Users can report a source, answer, or interface problem. Track these separately from provider fallback and ungrounded turns.
+
+```sql
+select
+  count(*) filter (where feedback = -1 and feedback_reason = 'evidence') as source_reports,
+  count(*) filter (where feedback = -1 and feedback_reason = 'answer') as answer_reports,
+  count(*) filter (where feedback = -1 and feedback_reason = 'interface') as interface_reports,
+  count(*) filter (where outcome = 'fallback') as provider_fallbacks,
+  count(*) filter (where outcome = 'complete' and jsonb_array_length(citations) = 0) as no_source_turns
+from public.conversation_turns
+where created_at >= now() - interval '7 days';
+```
+
+Run the held-out retrieval evaluation on both snapshots with `--cases evals/pu_heldout.jsonl --hybrid --serving`, plus the appropriate candidate `--chunks` and `--index-dir`. Then run `python -m src.answer_eval --base-url http://127.0.0.1:8002` against a private candidate server. A signed-in pilot can use a short-lived test account token through `PU_EVAL_ACCESS_TOKEN`. The answer runner scores expected terms, outcome, and the exact PDF page. Human review is still needed to judge whether each citation actually supports the sentence.
+
+Before inviting students, walk through a saved chat on mobile, stop and retry a slow answer, open the PDF source, and submit one issue category. Review the aggregate counts and the case-level report before promoting a corpus snapshot.

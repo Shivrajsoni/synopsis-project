@@ -1,4 +1,6 @@
 """Tests for FastAPI Web Server endpoints."""
+from uuid import uuid4
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -7,7 +9,7 @@ from src.server import app
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    return TestClient(app, client=(str(uuid4()), 50000))
 
 def test_root_endpoint(client):
     response = client.get("/")
@@ -102,6 +104,8 @@ def test_saved_chat_loads_context_and_saves_reply(client, monkeypatch):
     monkeypatch.setenv("SUPABASE_URL", "https://test.supabase.co")
     monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_MODEL", "primary-test")
+    monkeypatch.setenv("GEMINI_FALLBACK_MODEL", "fallback-test")
     monkeypatch.setattr(server.retriever, "retrieve", retrieved_example)
 
     calls = []
@@ -121,11 +125,14 @@ def test_saved_chat_loads_context_and_saves_reply(client, monkeypatch):
             assert row["user_message"] == "And what is the fee?"
             assert row["assistant_message"] == "Check the current prospectus."
             assert row["outcome"] == "complete"
+            assert row["model"] == "fallback-test"
             return httpx.Response(201, json=[{"id": turn_id}])
         assert "authorization" not in request.headers
         assert b"Tell me about PULEET" in request.content
         if len(calls) == 2:
+            assert ":streamGenerateContent" in request.url.path and "/primary-test:" in request.url.path
             return httpx.Response(503)
+        assert "/fallback-test:" in request.url.path
         result = {"candidates": [{"content": {"parts": [
             {"text": "Check the current prospectus."}
         ]}, "finishReason": "STOP"}]}

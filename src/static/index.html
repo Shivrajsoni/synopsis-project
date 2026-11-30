@@ -157,7 +157,7 @@
             Panjab University Knowledge Assistant
             <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80">Gemini</span>
           </h2>
-          <p class="text-[11px] text-slate-500">Ground-truth RAG retrieval with verified citations</p>
+          <p class="text-[11px] text-slate-500">Public PU information with source links</p>
         </div>
       </div>
 
@@ -180,11 +180,11 @@
           </div>
           <div>
             <h3 class="text-sm font-semibold text-slate-900">Welcome to Panjab University & UIET Admissions AI</h3>
-            <p class="text-xs text-slate-500">Fast, local RAG retrieval across 471 indexed official university notices and regulations.</p>
+            <p class="text-xs text-slate-500">Ask about Panjab University and UIET Chandigarh.</p>
           </div>
         </div>
         <p class="text-xs text-slate-600 leading-relaxed mb-4">
-          Ask questions regarding <strong>B.E. admissions (JAC Chandigarh), cutoffs, fee structures, lateral entry (PULEET/PUMEET), scholarships, hostel accommodation, and UIET placement statistics</strong>. Every answer includes citations to official university sources.
+          Ask questions regarding <strong>B.E. admissions (JAC Chandigarh), cutoffs, fee structures, lateral entry (PULEET/PUMEET), scholarships, hostel accommodation, and UIET placement statistics</strong>. Open the listed sources to verify notices and dates.
         </p>
         <div class="pt-3 border-t border-slate-100">
           <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-2">Suggested queries:</p>
@@ -200,6 +200,11 @@
     <!-- Bottom Input Area -->
     <div class="p-4 md:p-6 border-t border-slate-200/80 bg-white/95 backdrop-blur-md shrink-0">
       <div class="max-w-3xl mx-auto relative">
+        <div class="mb-2 flex items-center gap-3 text-xs">
+          <button id="stop-chat" type="button" hidden class="rounded border px-2 py-1">Stop</button>
+          <button id="retry-chat" type="button" hidden class="rounded border px-2 py-1">Retry</button>
+          <span id="chat-status" role="status" class="text-slate-600"></span>
+        </div>
         <form onsubmit="handleSend(event)" class="relative flex items-end bg-slate-50 border border-slate-300 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-100 rounded-2xl shadow-sm transition">
           <textarea
             id="user-input"
@@ -255,6 +260,23 @@
     const sendBtn = document.getElementById('send-btn');
     const historyList = document.getElementById('history-list');
     let isGenerating = false;
+    let signInRequired = false;
+    let controller = null;
+    let retryMessage = null;
+    const stopChat = document.getElementById('stop-chat');
+    const retryChat = document.getElementById('retry-chat');
+    const chatStatus = document.getElementById('chat-status');
+    stopChat.onclick = () => controller?.abort();
+    retryChat.onclick = () => {
+      if (!retryMessage || isGenerating) return;
+      userInput.value = retryMessage;
+      handleSend();
+    };
+    function clearRetry() {
+      retryMessage = null;
+      retryChat.hidden = true;
+      chatStatus.textContent = '';
+    }
     let supabaseClient;
     let session;
     let activeConversation = null;
@@ -263,7 +285,8 @@
     document.addEventListener('DOMContentLoaded', async () => {
       try {
         const response = await fetch('/api/chat/config');
-        const { supabase: config } = await response.json();
+        const { supabase: config, sign_in_required } = await response.json();
+        signInRequired = Boolean(sign_in_required);
         if (!config || !window.supabase) return;
         supabaseClient = window.supabase.createClient(config.url, config.publishable_key);
         document.getElementById('account-button').classList.remove('hidden');
@@ -271,6 +294,8 @@
           const sameUser = session?.user.id === nextSession?.user.id;
           session = nextSession;
           if (!sameUser) {
+            controller?.abort();
+            clearRetry();
             activeConversation = null;
             savedConversations = [];
             chatContainer.innerHTML = '';
@@ -344,11 +369,12 @@
       sendBtn.disabled = true;
       try {
         const { data, error } = await supabaseClient.from('conversation_turns')
-          .select('id,user_message,assistant_message,citations,feedback')
+          .select('id,user_message,assistant_message,citations,feedback,feedback_reason')
           .eq('conversation_id', id).order('created_at', { ascending: false })
           .order('id', { ascending: false }).limit(100);
         if (error) throw error;
         if (session?.user.id !== userId) return;
+        clearRetry();
         activeConversation = id;
         chatContainer.innerHTML = '';
         for (const turn of data.reverse()) {
@@ -356,7 +382,7 @@
           const node = appendAssistantMessageSkeleton();
           renderMarkdown(node, turn.assistant_message, false);
           renderCitations(node, turn.citations);
-          renderFeedback(node, turn.id, turn.feedback);
+          renderFeedback(node, turn.id, turn.feedback, turn.feedback_reason);
         }
         const modal = document.getElementById('saved-chats-dialog');
         if (modal.open) modal.close();
@@ -369,30 +395,35 @@
       }
     }
 
-    function renderFeedback(node, id, feedback = null) {
+    function renderFeedback(node, id, feedback = null, reason = null) {
       const group = document.createElement('div');
       group.className = 'mt-2 flex gap-3 text-xs text-slate-500';
-      for (const [value, label] of [[1, 'Helpful'], [-1, 'Needs improvement']]) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = label;
-        button.setAttribute('aria-pressed', String(feedback === value));
-        button.className = 'aria-pressed:font-semibold aria-pressed:text-blue-700';
-        button.onclick = async () => {
-          if (!session) return;
-          const next = feedback === value ? null : value;
-          const { data, error } = await supabaseClient.from('conversation_turns')
-            .update({ feedback: next }).eq('id', id).select('id');
-          if (error || !data.length) {
-            setSaveStatus('Could not save your feedback.');
-            return;
-          }
-          group.remove();
-          renderFeedback(node, id, next);
-          setSaveStatus('Feedback updated.');
-        };
-        group.append(button);
+      async function saveFeedback(value, category = null) {
+        if (!session) return;
+        const { data, error } = await supabaseClient.from('conversation_turns')
+          .update({ feedback: value, feedback_reason: category }).eq('id', id).select('id');
+        if (error || !data.length) {
+          setSaveStatus('Could not save your feedback.');
+          return;
+        }
+        group.remove();
+        renderFeedback(node, id, value, category);
+        setSaveStatus('Feedback updated.');
       }
+      const helpful = document.createElement('button');
+      helpful.type = 'button';
+      helpful.textContent = 'Helpful';
+      helpful.setAttribute('aria-pressed', String(feedback === 1));
+      helpful.onclick = () => saveFeedback(feedback === 1 ? null : 1);
+      const issue = document.createElement('select');
+      issue.setAttribute('aria-label', 'Report an issue');
+      for (const [value, text] of [['', 'Report an issue'], ['evidence', 'Missing or wrong source'],
+          ['answer', 'Incorrect answer'], ['interface', 'Chat interface problem']]) {
+        issue.add(new Option(text, value));
+      }
+      issue.value = reason || '';
+      issue.onchange = () => saveFeedback(issue.value ? -1 : null, issue.value || null);
+      group.append(helpful, issue);
       node.querySelector('.markdown-body').after(group);
     }
 
@@ -485,6 +516,7 @@
 
     function newConversation() {
       if (isGenerating) return;
+      clearRetry();
       activeConversation = null;
       chatContainer.innerHTML = '';
       userInput.focus();
@@ -498,6 +530,18 @@
       if (e) e.preventDefault();
       const message = userInput.value.trim();
       if (!message || isGenerating) return;
+      if (signInRequired && !session) {
+        chatStatus.textContent = 'Sign in to ask a question.';
+        if (supabaseClient) document.getElementById('account-dialog').showModal();
+        return;
+      }
+
+      clearRetry();
+      controller = new AbortController();
+      stopChat.hidden = false;
+      chatStatus.textContent = 'Searching public PU sources…';
+      let fullAnswer = '';
+      let finished = false;
 
       // Append User Bubble
       appendUserMessage(message);
@@ -520,6 +564,7 @@
         // Connect to SSE stream endpoint
         const response = await fetch('/api/chat/stream', {
           method: 'POST',
+          signal: controller.signal,
           headers,
           body: JSON.stringify({ message, top_k: 5, conversation_id: activeConversation, save: Boolean(session) })
         });
@@ -536,7 +581,6 @@
         if (!headers.Authorization) saveQuestionToHistory(message);
         const reader = response.body.getReader();
         const decoder = new TextDecoder('utf-8');
-        let fullAnswer = '';
         let citations = [];
         let buffer = '';
 
@@ -560,6 +604,7 @@
                 citations = data.citations;
                 renderCitations(assistantNode, citations, data.cached);
               } else if (data.type === 'token') {
+                chatStatus.textContent = 'Receiving answer…';
                 fullAnswer += data.token;
                 renderMarkdown(assistantNode, fullAnswer, true);
                 scrollToBottom();
@@ -571,16 +616,33 @@
                 fullAnswer += '\n\n*This turn could not be saved to your history.*';
                 setSaveStatus('This turn could not be saved.');
               } else if (data.type === 'done') {
+                finished = true;
+                chatStatus.textContent = data.outcome === 'fallback' ? 'Answer service unavailable.' : '';
+                if (data.outcome === 'fallback' || data.outcome === 'truncated') {
+                  retryMessage = message;
+                  retryChat.hidden = false;
+                }
                 renderMarkdown(assistantNode, fullAnswer, false);
                 scrollToBottom();
               }
             }
           }
         }
+        if (!finished) throw new Error('The connection closed before the answer finished.');
       } catch (err) {
-        console.error('Streaming error:', err);
-        renderMarkdown(assistantNode, `⚠️ Error connecting to server (${err.message}). Please try again.`, false);
+        const status = err.name === 'AbortError' ? 'Response stopped.' : err.message || 'Something went wrong.';
+        chatStatus.textContent = status;
+        retryMessage = message;
+        retryChat.hidden = false;
+        if (fullAnswer) renderMarkdown(assistantNode, fullAnswer, false);
+        else {
+          const body = assistantNode.querySelector('.markdown-body');
+          body.classList.remove('typing-cursor');
+          body.textContent = status;
+        }
       } finally {
+        controller = null;
+        stopChat.hidden = true;
         isGenerating = false;
         sendBtn.disabled = false;
         userInput.focus();
@@ -617,38 +679,41 @@
       return div;
     }
 
-    function renderCitations(assistantNode, citations, isCached) {
+    function renderCitations(assistantNode, citations) {
       if (!citations || citations.length === 0) return;
       const container = assistantNode.querySelector('.citation-container');
       container.classList.remove('hidden');
 
-      let badgesHtml = `<div class="text-[11px] font-medium text-slate-500 mb-2 flex items-center justify-between">
-        <span>Sources</span>
-      </div><div class="flex flex-wrap gap-1.5">`;
-
+      let badgesHtml = '<details><summary class="cursor-pointer text-xs font-medium text-slate-600">Sources</summary><div class="mt-2 flex flex-wrap gap-1.5">';
       const seen = new Set();
-      citations.forEach((c) => {
+      citations.forEach((c, index) => {
         const url = c.source_url;
-        if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) return;
+        let target;
+        try { target = new URL(url); } catch { return; }
+        const host = target.hostname;
+        if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password || (
+          host !== 'puchd.ac.in' && !host.endsWith('.puchd.ac.in') && host !== 'jacchd.admissions.nic.in'
+        ) || seen.has(url)) return;
         seen.add(url);
 
         const domain = (url.indexOf('://') > -1) ? url.split('/')[2] : url;
         // Use granular document title if available, otherwise domain
         let label = c.title || domain;
-        if (label.length > 45) label = label.slice(0, 42) + '...';
+        if (label.length > 55) label = label.slice(0, 42) + '...';
 
+        if (c.page) label += ` · PDF page ${c.page}`;
         const isOfficial = c.authority_tier === 'official_primary';
         const badgeColor = isOfficial ? 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100/70' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100';
 
         badgesHtml += `
           <a href="${escapeHTML(url)}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 rounded-md text-[11px] border font-medium ${badgeColor} transition flex items-center gap-1.5" title="${escapeHTML(c.breadcrumb || label)}">
-            <span>${escapeHTML(label)}</span>
+            <span>${index + 1}. ${escapeHTML(label)}</span>
             <svg class="w-3 h-3 opacity-50 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
           </a>
         `;
       });
 
-      badgesHtml += '</div>';
+      badgesHtml += '</div></details>';
       container.innerHTML = badgesHtml;
     }
 
@@ -663,7 +728,7 @@
       // 1. Parse standard markdown
       const rawHtml = marked.parse(markdownText);
       // 2. Sanitize against XSS
-      body.innerHTML = DOMPurify.sanitize(rawHtml);
+      body.innerHTML = DOMPurify.sanitize(rawHtml, { FORBID_TAGS: ['a', 'img', 'video', 'audio', 'iframe'] });
 
       // 3. Render KaTeX math formulas ($...$ or $$...$$) once streaming is done or on chunks
       if (window.renderMathInElement) {

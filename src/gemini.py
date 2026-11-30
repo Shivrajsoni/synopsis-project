@@ -17,6 +17,18 @@ def model_name() -> str:
     return os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
 
 
+def chat_models() -> tuple[str, ...]:
+    primary = model_name()
+    fallback = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.1-flash-lite").strip()
+    return (primary, fallback) if fallback and fallback != primary else (primary,)
+
+
+def retryable(error: httpx.HTTPError) -> bool:
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code in {429, 500, 502, 503, 504}
+    return isinstance(error, (httpx.TimeoutException, httpx.ConnectError))
+
+
 def api_key() -> str:
     return os.getenv("GEMINI_API_KEY", "").strip() or os.getenv("GOOGLE_API_KEY", "").strip()
 
@@ -37,7 +49,7 @@ def generate_answer(payload: dict, model: str, key: str) -> str:
         f"{API_ROOT}/models/{model}:generateContent",
         headers={"x-goog-api-key": key},
         json=payload,
-        timeout=60.0,
+        timeout=20.0,
     )
     response.raise_for_status()
     answer, finish_reason = answer_parts(response.json())
