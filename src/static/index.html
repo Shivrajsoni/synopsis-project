@@ -154,7 +154,7 @@
         <div>
           <h2 class="text-sm font-semibold text-slate-900 flex items-center gap-2">
             Panjab University Knowledge Assistant
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80">Ollama Local</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80">Gemini</span>
           </h2>
           <p class="text-[11px] text-slate-500">Ground-truth RAG retrieval with verified citations</p>
         </div>
@@ -344,7 +344,7 @@
         const response = await fetch('/api/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: message, top_k: 5, model: 'llama3.2:3b' })
+          body: JSON.stringify({ message: message, top_k: 5 })
         });
 
         if (!response.ok) {
@@ -387,7 +387,7 @@
         }
       } catch (err) {
         console.error('Streaming error:', err);
-        renderMarkdown(assistantNode, `⚠️ Error connecting to server (${err.message}). Please verify that Ollama is running on port 11434.`, false);
+        renderMarkdown(assistantNode, `⚠️ Error connecting to server (${err.message}). Please try again.`, false);
       } finally {
         isGenerating = false;
         sendBtn.disabled = false;
@@ -417,7 +417,7 @@
         <div class="flex-1 bg-white border border-slate-200/90 rounded-2xl rounded-tl-sm p-4 md:p-5 text-sm shadow-sm overflow-hidden text-slate-800">
           <div class="citation-container mb-3.5 hidden"></div>
           <div class="markdown-body prose prose-slate prose-sm max-w-none typing-cursor">
-            <span class="text-slate-400 italic text-xs">Retrieving official records & generating response via Llama 3.2...</span>
+            <span class="text-slate-400 italic text-xs">Retrieving official records & generating response with Gemini...</span>
           </div>
         </div>
       `;

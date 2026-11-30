@@ -17,8 +17,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+import httpx
 import requests
 
+from src import gemini
 from src.retriever import HybridRetriever
 
 SYSTEM_PROMPT = """You are the official Panjab University & UIET Academic, Admissions, and Campus Life AI Assistant.
@@ -42,7 +44,7 @@ class RAGEngine:
     def _detect_backend(self):
         """Detects available LLM backend."""
         if self.backend == "auto":
-            if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
+            if gemini.api_key():
                 self.backend = "gemini"
             elif os.environ.get("GROQ_API_KEY"):
                 self.backend = "groq"
@@ -61,7 +63,7 @@ class RAGEngine:
         return {
             "backend": self.backend,
             "description": {
-                "gemini": "Google Gemini API (gemini-1.5-flash / gemini-2.5-flash)",
+                "gemini": "Google Gemini API",
                 "groq": "Groq Cloud (llama-3.3-70b-versatile - Free high-speed tier)",
                 "ollama": "Local Ollama (Apple Silicon Metal hardware accelerated)",
                 "offline": "Deterministic Grounded Synthesizer (No API key required)"
@@ -118,18 +120,13 @@ ANSWER (with citations and clear markdown formatting):"""
         """Dispatches generation to selected backend."""
         # 1. Google Gemini
         if self.backend == "gemini":
-            api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-            if api_key:
-                try:
-                    import google.generativeai as genai
-                    genai.configure(api_key=api_key)
-                    model_to_use = self.model_name or "gemini-1.5-flash"
-                    model = genai.GenerativeModel(model_to_use)
-                    response = model.generate_content(prompt)
-                    if response and response.text:
-                        return response.text
-                except Exception:
-                    pass
+            try:
+                payload = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
+                answer = gemini.generate_answer(payload, self.model_name or gemini.model_name(), gemini.api_key())
+                if answer:
+                    return answer
+            except (httpx.HTTPError, ValueError):
+                pass
 
         # 2. Groq Cloud (Free Llama 3.3 70B)
         elif self.backend == "groq":

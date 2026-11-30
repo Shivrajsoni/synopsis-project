@@ -9,7 +9,7 @@ This guide provides step-by-step instructions to set up, build, test, and run al
 ### Prerequisites
 - **Python**: Version `3.10` or `3.11` (Python 3.11 recommended).
 - **Git**: Installed and configured.
-- **Ollama (Optional for local LLM)**: Download from [ollama.com](https://ollama.com).
+- **Ollama (optional for local CLI queries)**: Download from [ollama.com](https://ollama.com).
 
 ### Step 1: Create and Activate Virtual Environment
 ```bash
@@ -32,13 +32,13 @@ Copy `.env.example` to `.env`:
 ```bash
 cp .env.example .env
 ```
-Edit `.env` to configure API keys if using cloud models (Google Gemini or Groq Cloud). If using Local Ollama or Offline mode, no API keys are required.
+Set `GEMINI_API_KEY` in the repository-root `.env` for web chat and the Gemini CLI. `GEMINI_MODEL` defaults to `gemini-3.6-flash`. Restart the server after changing the file. Keep the key in your local environment.
 
 ---
 
 ## 2. Knowledge Base & Vector Store Operations
 
-The repository includes pre-processed chunks in `data/chunks/rag_chunks.jsonl`. You can index them into ChromaDB immediately.
+The local corpus lives in `data/`, which Git ignores. A fresh checkout needs an approved corpus snapshot or a pipeline run before you can build the index.
 
 ### Index Chunks into ChromaDB
 ```bash
@@ -86,7 +86,7 @@ http://localhost:8000
 ### API Endpoints
 - `GET /` — Web interface
 - `GET /api/stats` — Vector counts, document totals, cache telemetry
-- `GET /api/health` — Backend and Ollama status
+- `GET /api/health` — Gemini configuration status. A configured key still needs a chat request to verify provider access.
 - `POST /api/chat` — Synchronous chat endpoint
 - `POST /api/chat/stream` — SSE token streaming endpoint
 
@@ -96,7 +96,7 @@ http://localhost:8000
 
 The CLI engine (`src/rag_engine.py`) supports 4 switchable backends:
 
-### Backend 1: Local Ollama (Default)
+### Backend 1: Local Ollama (optional)
 Ensure Ollama is running and has the model installed:
 ```bash
 ollama run llama3.2:3b
@@ -108,7 +108,7 @@ python -m src.rag_engine --backend ollama "What is the highest package in UIET p
 
 ### Backend 2: Google Gemini Cloud
 ```bash
-export GEMINI_API_KEY="your-gemini-key"
+# Set GEMINI_API_KEY in the repository-root .env
 python -m src.rag_engine --backend gemini "What are the eligibility criteria for EWS freeship?"
 ```
 

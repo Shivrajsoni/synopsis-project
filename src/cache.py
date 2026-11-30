@@ -74,7 +74,7 @@ class SemanticCache:
         except Exception as e:
             logger.warning(f"Failed to persist semantic cache: {e}")
 
-    def get(self, query: str, threshold: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    def get(self, query: str, threshold: Optional[float] = None, *, model: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """
         Computes cosine similarity between new query embedding and all cached embeddings.
         Returns payload if similarity >= threshold, else None.
@@ -103,12 +103,18 @@ class SemanticCache:
                 self.misses += 1
                 return None
 
+            eligible = [i for i, payload in enumerate(self.payloads) if model is None or payload.get("model") == model]
+            if not eligible:
+                self.misses += 1
+                return None
+
             # Vectorized dot product against all cached vectors
-            matrix = np.vstack(self.vectors)  # Shape (N, 384)
+            matrix = np.vstack([self.vectors[i] for i in eligible])  # Shape (N, 384)
             sims = np.dot(matrix, q_vec)      # Shape (N,)
 
-            best_idx = int(np.argmax(sims))
-            best_sim = float(sims[best_idx])
+            best_match = int(np.argmax(sims))
+            best_idx = eligible[best_match]
+            best_sim = float(sims[best_match])
 
             if best_sim >= th:
                 self.hits += 1
