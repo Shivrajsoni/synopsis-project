@@ -7,6 +7,7 @@ import json
 import math
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Set
 
@@ -15,7 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.vector_store import CHUNKS_FILE, query_vector_store
+from src.vector_store import CHROMA_DIR, CHUNKS_FILE, query_vector_store
 
 STOPWORDS: Set[str] = {
     "who", "what", "where", "when", "why", "how", "is", "are", "was", "were",
@@ -30,9 +31,12 @@ class HybridRetriever:
     Hybrid Retriever combining Dense Vector and Sparse Okapi BM25 Keyword search
     with IDF calibration, exact phrase boosting, and reciprocal rank fusion.
     """
-    def __init__(self, chunks_path: Path = CHUNKS_FILE):
+    def __init__(self, chunks_path: Path = CHUNKS_FILE, *, index_dir: Path = CHROMA_DIR):
         self.chunks_path = chunks_path
+        self.index_dir = index_dir
         self.chunks: List[Dict[str, Any]] = []
+        self._sparse_terms: list[Counter[str]] = []
+        self._sparse_lengths: list[int] = []
         self.doc_freqs: Dict[str, int] = {}
         self.total_docs: int = 0
         self.avg_doc_len: float = 0.0
@@ -49,9 +53,11 @@ class HybridRetriever:
                 if line.strip():
                     chunk = json.loads(line)
                     self.chunks.append(chunk)
-                    tokens = set(self._tokenize(chunk["text"]))
-                    total_tokens += len(tokens)
-                    for t in tokens:
+                    terms = Counter(self._tokenize(chunk["text"]))
+                    self._sparse_terms.append(terms)
+                    self._sparse_lengths.append(sum(terms.values()))
+                    total_tokens += len(terms)
+                    for t in terms:
                         self.doc_freqs[t] = self.doc_freqs.get(t, 0) + 1
 
         self.total_docs = len(self.chunks)
@@ -94,41 +100,46 @@ class HybridRetriever:
         if not tokens_to_use:
             return []
 
-        phrases = self._extract_phrases(query)
+        term_idf = {token: self._get_idf(token) for token in tokens_to_use}
+        phrases = [
+            (phrase, sum(self._get_idf(w) for w in phrase.split() if w not in STOPWORDS))
+            for phrase in self._extract_phrases(query)
+        ]
         query_lower = query.lower().strip()
 
         scored = []
         k1 = 1.2
         b = 0.75
 
-        for chunk in self.chunks:
+        for chunk, terms, doc_len in zip(self.chunks, self._sparse_terms, self._sparse_lengths):
             text_lower = chunk["text"].lower()
             breadcrumb_lower = chunk.get("breadcrumb", "").lower()
             category_lower = chunk.get("category", "").lower()
+            title_tokens = set(self._tokenize(chunk.get("title", "")))
 
-            chunk_tokens = self._tokenize(text_lower)
-            doc_len = len(chunk_tokens)
+            length_factor = k1 * (1.0 - b + b * (doc_len / (self.avg_doc_len or 1.0)))
             score = 0.0
 
             # 1. Okapi BM25 term scoring
             for t in tokens_to_use:
-                tf = chunk_tokens.count(t)
+                idf = term_idf[t]
+                tf = terms[t]
                 if tf > 0:
-                    idf = self._get_idf(t)
                     # BM25 term saturation formula
-                    denom = tf + k1 * (1.0 - b + b * (doc_len / (self.avg_doc_len or 1.0)))
+                    denom = tf + length_factor
                     term_score = idf * (tf * (k1 + 1.0)) / (denom or 1.0)
                     score += term_score
 
                 # Breadcrumb / Section Header bonus
                 if t in breadcrumb_lower:
-                    score += self._get_idf(t) * 2.0
+                    score += idf * 2.0
                 if t in category_lower:
-                    score += self._get_idf(t) * 1.0
+                    score += idf
+                if t in title_tokens:
+                    score += idf * 2.0
 
             # 2. Exact Phrase Match Bonus weighted by phrase IDF
-            for phrase in phrases:
-                phrase_idf = sum(self._get_idf(w) for w in phrase.split() if w not in STOPWORDS)
+            for phrase, phrase_idf in phrases:
                 if phrase in text_lower:
                     score += 6.0 * phrase_idf
                 if phrase in breadcrumb_lower:
@@ -145,6 +156,9 @@ class HybridRetriever:
                     "text": chunk["text"],
                     "metadata": {
                         "source_url": chunk.get("source_url", ""),
+                        "title": chunk.get("title", ""),
+                        "academic_session": chunk.get("academic_session", ""),
+                        "page": chunk.get("page", 0),
                         "category": chunk.get("category", ""),
                         "authority_tier": chunk.get("authority_tier", "official_primary"),
                         "breadcrumb": chunk.get("breadcrumb", ""),
@@ -160,7 +174,7 @@ class HybridRetriever:
         """Queries ChromaDB dense vector store with query expansion."""
         try:
             # Query with full text
-            results = query_vector_store(query_text=query, top_k=top_k)
+            results = query_vector_store(query_text=query, top_k=top_k, index_dir=self.index_dir)
             dense_hits = []
             if results and results.get("ids") and len(results["ids"]) > 0:
                 ids = results["ids"][0]
@@ -179,7 +193,7 @@ class HybridRetriever:
             # Also query with content-only terms if question words were used
             content_query = " ".join([w for w in re.findall(r"\w+", query) if w.lower() not in STOPWORDS])
             if content_query and content_query.lower() != query.lower().strip() and len(content_query.split()) >= 2:
-                sub_res = query_vector_store(query_text=content_query, top_k=10)
+                sub_res = query_vector_store(query_text=content_query, top_k=10, index_dir=self.index_dir)
                 if sub_res and sub_res.get("ids") and len(sub_res["ids"]) > 0:
                     s_ids = sub_res["ids"][0]
                     s_docs = sub_res["documents"][0]
@@ -268,10 +282,8 @@ class HybridRetriever:
         min_k: int = 1
     ) -> List[Dict[str, Any]]:
         """
-        Strategy 1 (Dynamic Context Pruning):
-        Discards low-confidence trailing chunks that bloat the LLM prompt context window.
-        Reduces prompt tokens by 40-60%, dropping Time-To-First-Token (TTFT) significantly
-        without degrading precision.
+        Keeps high-ranked passages relative to the leading passage.
+        The ratio is a request-context budget heuristic, independent of evidence quality.
         """
         if not hits:
             return []

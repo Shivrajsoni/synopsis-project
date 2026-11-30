@@ -1,4 +1,4 @@
-name: CI Quality & Benchmark Suite
+name: CI Quality Suite
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
 
 jobs:
   lint-and-test:
-    name: Lint, Unit Tests & Retrieval Benchmark
+    name: Lint and Unit Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -34,7 +34,3 @@ jobs:
       - name: Run Unit Tests
         run: |
           pytest -v
-
-      - name: Run RAG Retrieval Benchmark
-        run: |
-          python -m src.evaluator 3

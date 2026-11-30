@@ -5,7 +5,9 @@ from pathlib import Path
 from src.cache import SemanticCache
 
 
-def test_semantic_cache_hit_and_miss():
+def test_semantic_cache_hit_and_miss(monkeypatch):
+    monkeypatch.setattr("src.cache.embedding_functions.DefaultEmbeddingFunction",
+                        lambda: lambda inputs: [[0, 1] if "hostel" in text else [1, 0] for text in inputs])
     with tempfile.TemporaryDirectory() as tmpdir:
         cache_path = Path(tmpdir) / "test_cache.json"
         cache = SemanticCache(cache_file=cache_path, default_threshold=0.90)

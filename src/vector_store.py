@@ -18,20 +18,25 @@ CHUNKS_FILE = PROJECT_ROOT / "data" / "chunks" / "rag_chunks.jsonl"
 CHROMA_DIR = PROJECT_ROOT / "data" / "chroma_db"
 COLLECTION_NAME = "panjab_university_rag"
 
-def get_chroma_client() -> chromadb.PersistentClient:
+def get_chroma_client(index_dir: Path = CHROMA_DIR) -> chromadb.PersistentClient:
     """Returns persistent ChromaDB client."""
-    CHROMA_DIR.mkdir(parents=True, exist_ok=True)
-    return chromadb.PersistentClient(path=str(CHROMA_DIR))
+    index_dir.mkdir(parents=True, exist_ok=True)
+    return chromadb.PersistentClient(path=str(index_dir))
 
-def build_vector_index(force_rebuild: bool = False):
+def build_vector_index(
+    force_rebuild: bool = False, *,
+    chunks_file: Path = CHUNKS_FILE,
+    index_dir: Path = CHROMA_DIR,
+    reuse_dir: Optional[Path] = None,
+):
     """
     Reads data/chunks/rag_chunks.jsonl and indexes into ChromaDB collection.
     """
-    if not CHUNKS_FILE.exists():
-        logger.error(f"Chunks file missing at {CHUNKS_FILE}. Run pipeline first.")
+    if not chunks_file.exists():
+        logger.error(f"Chunks file missing at {chunks_file}. Run pipeline first.")
         return
 
-    client = get_chroma_client()
+    client = get_chroma_client(index_dir)
 
     if force_rebuild:
         try:
@@ -51,13 +56,13 @@ def build_vector_index(force_rebuild: bool = False):
         logger.info(f"Collection '{COLLECTION_NAME}' already contains {current_count} vectors. Skipping re-indexing.")
         return collection
 
-    logger.info(f"Indexing chunks from {CHUNKS_FILE} into ChromaDB...")
+    logger.info(f"Indexing chunks from {chunks_file} into ChromaDB...")
 
     ids = []
     documents = []
     metadatas = []
 
-    with open(CHUNKS_FILE, "r", encoding="utf-8") as f:
+    with open(chunks_file, "r", encoding="utf-8") as f:
         for line in f:
             if not line.strip():
                 continue
@@ -76,22 +81,51 @@ def build_vector_index(force_rebuild: bool = False):
                 "authority_tier": str(chunk.get("authority_tier", "official_primary")),
                 "is_stale": bool(chunk.get("is_stale", False)),
                 "breadcrumb": str(chunk.get("breadcrumb", "")),
+                "page": int(chunk.get("page", 0)),
+                "content_hash": str(chunk.get("content_hash", "")),
                 "token_estimate": int(chunk.get("token_estimate", 0)),
             }
             metadatas.append(meta)
 
-    # Batch add (Chroma handles batches up to 5000 items)
-    batch_size = 100
-    for i in range(0, len(ids), batch_size):
-        b_ids = ids[i:i+batch_size]
-        b_docs = documents[i:i+batch_size]
-        b_metas = metadatas[i:i+batch_size]
-        collection.add(
-            ids=b_ids,
-            documents=b_docs,
-            metadatas=b_metas
-        )
+    previous = None
+    if reuse_dir is not None and (reuse_dir / "chroma.sqlite3").is_file():
+        previous = get_chroma_client(reuse_dir).get_collection(COLLECTION_NAME)
 
+    batch_size = 100
+    reused = 0
+    for i in range(0, len(ids), batch_size):
+        batch_ids = ids[i:i+batch_size]
+        batch_documents = documents[i:i+batch_size]
+        batch_metadata = metadatas[i:i+batch_size]
+        cached = {}
+        if previous is not None:
+            prior = previous.get(ids=batch_ids, include=["documents", "embeddings"])
+            cached = dict(zip(prior["ids"], zip(prior["documents"], prior["embeddings"])))
+
+        matches = [
+            j for j, (chunk_id, document) in enumerate(zip(batch_ids, batch_documents))
+            if chunk_id in cached and cached[chunk_id][0] == document
+        ]
+        if matches:
+            collection.add(
+                ids=[batch_ids[j] for j in matches],
+                documents=[batch_documents[j] for j in matches],
+                metadatas=[batch_metadata[j] for j in matches],
+                embeddings=[cached[batch_ids[j]][1].tolist() for j in matches],
+            )
+            reused += len(matches)
+
+        matched = set(matches)
+        changed = [j for j in range(len(batch_ids)) if j not in matched]
+        if changed:
+            collection.add(
+                ids=[batch_ids[j] for j in changed],
+                documents=[batch_documents[j] for j in changed],
+                metadatas=[batch_metadata[j] for j in changed],
+            )
+
+    if previous is not None:
+        logger.info("Reused %s vectors with identical chunk IDs and text.", reused)
     logger.info(f"✓ Successfully indexed {collection.count()} vectors into '{COLLECTION_NAME}'.")
     return collection
 
@@ -99,12 +133,14 @@ def query_vector_store(
     query_text: str,
     top_k: int = 5,
     filter_category: Optional[str] = None,
-    official_only: bool = False
+    official_only: bool = False,
+    *,
+    index_dir: Path = CHROMA_DIR,
 ) -> Dict[str, Any]:
     """
     Performs vector similarity search with optional metadata filtering.
     """
-    client = get_chroma_client()
+    client = get_chroma_client(index_dir)
     collection = client.get_or_create_collection(COLLECTION_NAME)
 
     where_clause = {}

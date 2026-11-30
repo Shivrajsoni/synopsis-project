@@ -53,3 +53,33 @@ Run three checks from the same cases.
 4. **Multi-user pilot.** Keep new conversations independent from the shared cache. Include model and corpus version in cache invalidation, then measure first citation, first text, completion, rate-limit errors, cost per answer, and answer quality under peak traffic. Add a capped request queue and monitoring before opening the pilot to more users.
 
 The first milestone is a student finding the correct lateral-entry notice for their programme and opening the supporting passage on a phone. Use that journey as the first release check.
+
+## First collection checkpoint
+
+On 30 November 2026, two passes attempted 165 URLs across 24 hosts and archived 77 distinct PDFs, 66 HTML pages, and seven images. Six URLs led to scanned documents marked for review. Four distinct scanned PDFs have local OCR drafts. The candidate built from this inventory indexes 3,084 passages. It excludes 73 passages from identified authored guides and preserves the original index for comparison.
+
+The 20-case set measures 16 retrieval questions and records four future answer-behavior checks. At top three, the candidate improved sparse evidence retrieval from 8/16 to 11/16. Hybrid retrieval dropped from 10/16 to 9/16. Keep the candidate in preview while investigating misses for lateral-entry paraphrases, the exact seat-matrix variant, the admission-notice form deadline, and the date-sheet index. A live Gemini smoke check answered the direct lateral-entry and Mechanical Engineering seat-matrix questions and linked the official evidence.
+
+The local manifest and versioned snapshots are under `data/corpus/`. See [RUNNING.md](RUNNING.md) for collection, evaluation, and preview commands.
+
+## Next milestone · reliable admissions answers
+
+On the expanded snapshot, hybrid evidence coverage was 9/16 before pruning at top three, 9/16 after pruning, and 9/16 with the web route’s context limits. Four expected passages ranked in the keyword top three and were pushed below the hybrid cutoff. In a local experiment, doubling and tripling the keyword weight raised the expanded snapshot to 11/16 and 12/16 in web context. The original index scored 10/16 at each weight. Treat those results as a hypothesis for a separate held-out set.
+
+1. Add a held-out set spanning admissions, exams, hostels, and scholarships. Review the latest source, dated variants, eligibility category, and expected behavior. Include paraphrases written independently of the source and distinguish annual notice updates from changes to policy.
+2. Compare keyword, hybrid, and one reranking method. Save exact supporting passage ranks at shortlist and web-context stages. Use the results to decide whether explicit session/programme metadata or ranking changes solve each miss.
+3. Exercise answers through the chat endpoint. Check required claims and exact citations. Use the four existing behavior cases to check that ambiguous requests lead to a clarifying question and missing evidence leads to an explicit uncertainty response.
+4. Release a snapshot when it improves held-out evidence retrieval, preserves the reviewed high-impact cases, and meets an agreed latency and cost budget. Use a limited pilot before expanding topics and adding a read-only current-notice tool.
+
+## Delivery order from the current implementation
+
+The web app has text chat, streaming citations, user-owned Supabase history, feedback, and a reproducible candidate-corpus workflow. The first request safeguards are in code. General PU questions and public university materials define the product scope. Personal agents, student records, and university account integrations are outside the planned pilot.
+
+| Order | Work and dependency | Acceptance check |
+| --- | --- | --- |
+| **1. Finish safeguards and the release gate** | Review privacy and out-of-scope examples. Add an approved adversarial test set for pasted credentials, fabricated citations, and instruction-like text inside source pages. Confirm proxy handling, configure per-account and per-IP limits in a shared store, choose a provider spend ceiling, and record aggregate rejection and latency metrics. | A second account cannot read another user's data. Concurrent streams and retry bursts stay within budget. Rejected inputs never reach retrieval, storage, or Gemini. Compare model behavior on the adversarial cases before a pilot. |
+| **2. Make admissions answers trustworthy** | Extend the held-out evaluation across PULEET, PUMEET, exams, hostels, and scholarships. Store required facts, exact passages and dates, and clarify/abstain examples. Diagnose search and generation separately, check replacement notices, and compare improved rankings against the original corpus. | Reviewed fee, seat, eligibility, and deadline cases answer with matching evidence, ask one focused clarification, or explicitly say what remains unknown. |
+| **3. Improve the text UI and run a small pilot** | Keep the existing signed-in history, then add stop and retry, clear error states, a readable mobile history panel, a source drawer with page links, and keyboard and screen-reader checks. Review aggregate fallback, missed evidence, feedback, and latency before broadening access. | A student can ask, stop, retry, reopen the thread on a phone, and verify a cited page. A busy-state response explains when to retry. |
+| **4. Add public image and PDF handling** | Start with a published timetable or notice. Review provider data rules, then add type and size checks and an explicit public-file check. Preserve page and table structure and expose the exact row used. Define retention and review rules before storing an upload. | A cropped screenshot, scanned notice, and multi-column PDF return the correct programme row or flag unreadable evidence. Upload analysis respects the same budgets and evidence tests as text chat. |
+| **5. Add voice input** | After text and uploads pass their release checks, pilot Deepgram push-to-talk with short clips, an editable transcript, and a separate usage budget. Check English, Hindi, and Punjabi model coverage and test local names such as PULEET and UIET before advertising language support. Consider spoken playback after transcription quality is measured. | The user reviews the text before sending. Dates and campus identifiers survive noisy recordings. The feature handles a denied microphone permission and provider timeouts. |
+| **6. Consider a public notice tool** | If the pilot reveals a need for fresher notices, pilot a bounded read-only query over approved public PU sources. Record the revision and link the supporting notice. | The tool finds the correct campus and session, detects a superseded document, and remains usable when an official site is unavailable. |
