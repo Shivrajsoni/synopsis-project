@@ -5,36 +5,35 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <title>PU Assistant · Panjab University</title>
-  <link rel="stylesheet" href="/static/chat.css">
+  <link rel="stylesheet" href="/static/chat.css?v=6">
   <script defer src="/static/vendor/marked.js"></script>
   <script defer src="/static/vendor/purify.js"></script>
   <script defer src="/static/vendor/supabase.js"></script>
-  <script defer src="/static/chat.js"></script>
+  <script defer src="/static/chat.js?v=11"></script>
 </head>
 <body>
   <main class="chat-shell">
     <header class="chat-header">
       <div class="identity">
-        <span class="university-mark" aria-hidden="true">PU</span>
+        <img class="university-mark" src="/static/pu-crest.jpg" alt="">
         <div>
           <h1>PU Assistant</h1>
           <p>Panjab University</p>
         </div>
       </div>
       <div class="header-actions">
-        <button id="history-mobile" class="header-button" type="button" aria-haspopup="dialog" hidden>Chats</button>
-        <button id="account-button" class="header-button" type="button" hidden>Sign in</button>
-        <button id="new-chat" class="icon-button" type="button" title="New chat" aria-label="New chat"><span aria-hidden="true">＋</span></button>
-        <button id="close-widget" class="icon-button" type="button" title="Close assistant" aria-label="Close assistant" hidden><span aria-hidden="true">×</span></button>
+        <button id="account-button" class="header-button" type="button" hidden><span class="account-label">Sign in</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H5v16h5m4-12 4 4-4 4m-5-4h9"/></svg></button>
+        <button id="new-chat" class="icon-button" type="button" title="New chat" aria-label="New chat"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h9m-4 10 1-4 7-7 3 3-7 7-4 1z"/></svg></button>
+        <button id="close-widget" class="icon-button" type="button" title="Close assistant" aria-label="Close assistant" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
     </header>
 
     <div id="chat-messages" class="message-feed" tabindex="0" aria-label="Conversation"></div>
     <template id="welcome-template">
       <div class="welcome">
-        <div class="welcome-mark" aria-hidden="true">PU</div>
+        <img class="welcome-mark" src="/static/pu-crest.jpg" alt="">
         <h2>How can I help?</h2>
-        <p>Ask about admissions, exams, scholarships or campus life at Panjab University.</p>
+        <p>Find your way around admissions, exams, scholarships and campus life.</p>
         <div class="suggestions" aria-label="Suggested questions">
           <button type="button" data-question="Which entrance test is used for B.E. lateral entry at Panjab University?">Lateral-entry admissions <span aria-hidden="true">↗</span></button>
           <button type="button" data-question="Where can I find Panjab University's official exam date sheets?">Exam date sheets <span aria-hidden="true">↗</span></button>
@@ -46,22 +45,31 @@
     <footer class="composer">
       <div class="composer-status">
         <span id="chat-status" role="status"></span>
-        <button id="stop-chat" type="button" hidden>Stop</button>
-        <button id="retry-chat" type="button" hidden>Retry</button>
+      </div>
+      <div id="attachment-preview" class="attachment-preview" hidden>
+        <img id="attachment-thumbnail" alt="Selected image preview">
+        <div class="attachment-meta"><p id="attachment-name"></p><span id="attachment-info"></span></div>
+        <button id="remove-image" class="icon-button" type="button" aria-label="Remove image" title="Remove image"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+        <label class="attachment-consent"><input type="checkbox" id="attachment-public"> <span id="attachment-consent-label">Confirm this is a public PU image.</span></label>
+        <p class="attachment-tip">For timetables, include the day and time headers in your crop.</p>
       </div>
       <form id="chat-form">
+        <button id="pick-image" class="attach-button" type="button" hidden aria-label="Attach a public image" title="Attach a public image"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 13 6-6a2.5 2.5 0 0 1 3.5 3.5l-7.5 7.5a4 4 0 0 1-5.7-5.7l8-8a5 5 0 0 1 7.1 7.1l-8 8"/></svg></button>
+        <input id="image-input" type="file" accept="image/jpeg,image/png,image/webp" hidden>
         <label class="visually-hidden" for="user-input">Ask a question</label>
         <textarea id="user-input" rows="1" maxlength="6000" placeholder="Ask a question about PU…"></textarea>
-        <button type="submit" id="send-btn" aria-label="Send question" title="Send question"><span aria-hidden="true">↑</span></button>
+        <button type="submit" id="send-btn" disabled aria-label="Send question" title="Send question"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+        <button id="stop-chat" type="button" aria-label="Stop response" title="Stop response" hidden><span aria-hidden="true"></span></button>
       </form>
-      <p class="composer-note">Check official notices for important dates and decisions.</p>
+      <p id="image-note" class="composer-note" hidden>Keep certificates, IDs, and personal results private.</p>
+      <p id="general-note" class="composer-note">Check official notices for important dates and decisions.</p>
     </footer>
   </main>
 
   <dialog id="account-dialog" aria-labelledby="account-title">
     <form id="account-form">
-      <div class="dialog-heading"><h2 id="account-title">Your PU chats</h2><button type="button" class="dialog-close" aria-label="Close sign-in" data-close>×</button></div>
-      <p>Sign in to ask questions and keep your conversations.</p>
+      <div class="dialog-heading"><h2 id="account-title">Sign in to PU Assistant</h2><button type="button" class="dialog-close" aria-label="Close sign-in" data-close>×</button></div>
+      <p>Use your account to ask questions about Panjab University.</p>
       <label>Email <input name="email" type="email" autocomplete="email" required></label>
       <label>Password <input name="password" type="password" minlength="6" autocomplete="current-password" required></label>
       <p id="account-status" role="status"></p>
@@ -72,10 +80,6 @@
     </form>
   </dialog>
 
-  <dialog id="saved-chats-dialog" aria-labelledby="history-title">
-    <div class="dialog-heading"><h2 id="history-title">Saved chats</h2><button type="button" class="dialog-close" aria-label="Close saved chats" data-close>×</button></div>
-    <div id="history-list" class="history-list"></div>
-  </dialog>
   <p id="save-status" class="visually-hidden" role="status"></p>
 </body>
 </html>

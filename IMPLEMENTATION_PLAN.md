@@ -89,3 +89,48 @@ The web app has text chat, streaming citations, user-owned Supabase history, fee
 The private preview verified Stop, Retry, and a source panel linking to the hostel handbook’s exact PDF page. The first held-out set tests the revised PULEET matrix, a PUMEET fee, the hostel manual, the scholarships directory, an ambiguous exam date, and an unsupported admissions session. The original and candidate indexes each found 2 of the 4 required evidence passages in web context. The candidate’s live endpoint passed 3 of 6 answer checks. The PUMEET fee, exam clarification, and future-session abstention passed. The matrix and scholarship cases missed their expected evidence, and the hostel answer fell back after the provider timed out.
 
 Keep the original corpus active. Before inviting students, verify the single-host free-tier quotas in the deployment and rerun the answer gate. Keep the held-out cases as regression checks and use new independent questions when tuning ranking. The pilot feedback categories distinguish source, answer, and interface problems. See [RUNNING.md](RUNNING.md) for the aggregate report and launch settings.
+
+## Widget and image pipeline checkpoint
+
+The widget now waits for runtime configuration before sending, applies a restrictive iframe content policy, and batches streamed Markdown rendering to animation frames. Text retrieval discards unsafe candidates and identical passages before the final context cutoff. The held-out serving benchmark now applies that same filter. Both the original and expanded corpus still returned 2 of 4 expected passages. Keep the original index active and investigate the matrix and scholarship ranking misses separately.
+
+The signed-in image preview checks upload bytes and dimensions, strips original metadata and performs local OCR before any provider call. Image analysis uses its own quota, shares the Gemini attempt quota and stays outside saved chat and the document corpus. The synthetic Mechanical Engineering timetable smoke test read Tuesday, 10:30 AM, Room 12. The final Gemini fallback response contained no unrelated search citations. Testing on the university's actual host and reviewing provider privacy requirements remain prerequisites for public deployment.
+
+### Signed-in response and feedback audit
+
+The law overview returned links to the Department of Laws and UILS in the signed-in widget. A broad law staff question asks which academic unit the student means. Verify more specific or current admissions claims against the relevant programme and session.
+
+The live feedback check covered marking helpful, reporting an interface issue, and clearing the report. The feedback migration corrected the constraint that rejected a helpful vote without a report reason. The same-origin API applies feedback under the caller's Supabase row-level permissions.
+
+The active corpus found expected evidence for 2 of 4 held-out retrieval questions. The revised PULEET seat matrix and exact hostel manual page missed the context window. The six live answer checks through the non-streaming API passed 2 of 6. Exam clarification and the unsupported future-session deadline passed. Three requests failed on provider errors or timeouts, and the hostel question abstained without the expected evidence. Keep public rollout gated on the full answer suite and repeat the provider reliability check through the streaming path used by the widget.
+
+The Groq pilot verified a cited PULEET answer, the single-question faculty clarification, and vision on a synthetic timetable. The six-case widget endpoint audit passed 2 of 6. The four factual cases still missed their required evidence or outcome, including one provider rejection on the PUMEET fee case. A separate repeat of the fee question returned the fee and a supporting quote. Repeat the full audit before changing the rollout gate.
+
+### Architecture and release audit
+
+```text
+PU page → iframe widget → FastAPI → verified account and request quotas
+  Text → prior-turn intent or direct directory lookup → sparse and dense Chroma retrieval
+       → approved excerpts → provider → quote check → widget and saved text turn
+  Image → format and size checks → re-encode → local OCR → vision provider → widget
+  Feedback → same-origin API → Supabase under the caller's ownership policies
+Offline → public-source manifest → extraction → corpus snapshot → retrieval and answer gates
+```
+
+| Layer | Current behavior and owner | Release gate |
+| --- | --- | --- |
+| Widget | `src/templates/widget.html` and `src/static/chat.js` own composition, loading, retry, source links, and public-image consent. | Exercise keyboard and phone layouts on the embedded staging page. Include slow responses, throttling, cross-site sign-in, and source disclosure. |
+| Request handling | `src/server.py`, `src/public_answers.py`, and `src/conversations.py` handle follow-ups, reviewed public lookups, and saved text turns. | Check programme and session follow-ups and account isolation. Define retention and deletion for saved turns before opening access. |
+| Knowledge and evidence | `src/collect_corpus.py`, `src/build_corpus_snapshot.py`, `src/retriever.py`, and `src/evidence.py` build and serve cited excerpts. | Index document type, campus, branch, semester, exam session, publication date, and revision where available. Use these fields before similarity ranking for a date sheet lookup. Require exact source pages and correct figures on held-out admissions, exams, hostels, and scholarships before promoting a snapshot. |
+| Providers and images | `src/llm.py` and `src/groq.py` serve text and vision. `src/image_input.py` enforces public-image controls. | Audit dense tables, merged cells, rotated images, and private-record blocking. Use source images as test inputs and record expected cell values independently. Confirm the chosen hosted vision model remains available and verify its project limits. |
+| Operations | `src/run_pilot.py`, `src/pilot.py`, and `src/chat_limits.py` control proxy trust, SQLite quotas, and per-process concurrency. | Run the signed-in deployment through real proxy and load tests. For multiple hosts, move admission counters and concurrency controls to shared infrastructure. Record request counts, rate limits, provider latency, evidence failures, and save failures. Verify rollbacks for both model and corpus configuration. |
+
+Start with high-frequency intents where exactness matters. The retrieval test asks whether the right passage reached the model. The answer test checks the user-facing facts, source, and decision to answer, clarify, or abstain. Track both so a model swap cannot hide a missing or stale source.
+
+Run `python -m src.answer_eval --stream --base-url http://127.0.0.1:8000` with a short-lived test account token in `PU_EVAL_ACCESS_TOKEN` to exercise the widget endpoint. Use an isolated test account and staging quota to avoid consuming the student pilot budget. Preserve authored test questions across model and corpus changes.
+
+A public July 2026 UIET CSE timetable exposed a vision failure on merged cells. Qwen 3.8 27B identified Section I and semester 3 and recognized that the class timetable could not establish a 2027 exam date. It selected an adjacent Monday cell on the full page. With the day and time headers included in a focused crop, it correctly returned Software Engineering in Room 220, Block I for Monday 12:00–13:00. Keep dense-table accuracy and hosted vision quota in the pilot gate.
+
+Roster requests now use the same directory route with Groq, Gemini, or Ollama. UILS Chandigarh uses a reviewed directory entry with a few verified names and the full official roster link. UIET asks for a department and answers a follow-up branch selection from the indexed directory. Future refreshes should ingest the full UILS directory into the normalized public faculty dataset so reviewed names can be refreshed with the published roster.
+
+The latest Groq widget-endpoint run passed 3 of 6 held-out cases after the evaluator was adjusted to accept equivalent typography in answers. The PUMEET fee, exam clarification, and future-session abstention passed. The revised PULEET matrix and disability scholarship still missed, and the hostel manual request hit a Groq HTTP 400 in this run. The live pilot remains the release boundary.

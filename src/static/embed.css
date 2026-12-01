@@ -12,3 +12,4 @@
   .launcher { inset-inline-end: max(15px, env(safe-area-inset-right)); bottom: max(15px, env(safe-area-inset-bottom)); }
 }
 .emergency-close { position: fixed; z-index: 2147483001; inset-inline-end: 38px; bottom: 38px; border: 1px solid #d8b6c7; border-radius: 8px; padding: 8px; background: #fff; color: #581430; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+img.mark { object-fit: contain; padding: 2px; background: white; }

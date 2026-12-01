@@ -76,3 +76,22 @@ class ConversationHistory:
             )
             response.raise_for_status()
             return response.json()[0]["id"]
+
+    async def save_feedback(self, turn_id: UUID, feedback: int | None, reason: str | None) -> None:
+        try:
+            async with httpx.AsyncClient(timeout=6.0, headers=self.headers) as client:
+                response = await client.patch(
+                    self.endpoint + "/conversation_turns",
+                    params={"id": f"eq.{turn_id}", "select": "id"},
+                    headers={"Prefer": "return=representation"},
+                    json={"feedback": feedback, "feedback_reason": reason},
+                )
+                response.raise_for_status()
+                if not response.json():
+                    raise HTTPException(404, "This answer is unavailable for feedback.")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 401:
+                raise HTTPException(401, "Sign in again to leave feedback.") from exc
+            raise HTTPException(503, "Could not save feedback. Try again.") from exc
+        except (httpx.RequestError, ValueError) as exc:
+            raise HTTPException(503, "Could not save feedback. Try again.") from exc

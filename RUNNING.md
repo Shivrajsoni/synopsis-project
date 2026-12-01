@@ -32,7 +32,7 @@ Copy `.env.example` to `.env`:
 ```bash
 cp .env.example .env
 ```
-Set `GEMINI_API_KEY` in the repository-root `.env` for web chat and the Gemini CLI. `GEMINI_MODEL` defaults to `gemini-3.6-flash`. Restart the server after changing the file. Keep the key in your local environment.
+Set `GEMINI_API_KEY` in the repository-root `.env` for web chat and the Gemini CLI. `GEMINI_MODEL` defaults to `gemini-3.1-flash-lite`. Restart the server after changing the file. Keep the key in your local environment.
 
 ---
 
@@ -174,7 +174,7 @@ python -m src.corpus_eval --hybrid
 python -m src.corpus_eval --hybrid --chunks SNAPSHOT/rag_chunks.jsonl --index-dir SNAPSHOT/chroma
 ```
 
-The retrieval runner measures 16 evidence lookups and lists four clarification/abstention cases for future generation checks. Run hybrid evaluation with `--unpruned` to inspect ranking before the score cutoff, or `--serving` to apply web chat’s per-question context limit. These report whether a miss comes from the ranking or the passages actually shown to Gemini. Its nonzero exit means at least one required evidence passage missed the configured result window. Compare case-level outcomes as well as the overall score.
+The retrieval runner measures 16 evidence lookups and lists four clarification/abstention cases for future generation checks. Run hybrid evaluation with `--unpruned` to inspect ranking before the score cutoff, or `--serving` to apply web chat’s per-question context limit. These report whether a miss comes from the ranking or the passages actually shown to the model. Its nonzero exit means at least one required evidence passage missed the configured result window. Compare case-level outcomes as well as the overall score.
 
 For a candidate preview, start a separate server using the candidate snapshot path.
 
@@ -230,11 +230,13 @@ Supabase verifies the account. The single-host deployment uses SQLite transactio
 | --- | ---: | ---: |
 | Client IP | 10 | 60 |
 | Verified account | 4 | 20 |
-| All Gemini calls, including fallback attempts | 8 | 100 |
+| Shared model calls, including fallback attempts | 8 | 100 |
 
-These are application limits. Gemini also enforces the API project’s free-tier quotas. Changing app limits does not change Google’s quotas or enable billing. Limits use fixed minute and UTC-day windows. The existing per-process safeguards still cap concurrent streams and request size.
+These are application limits. The model provider enforces its own quotas. Groq logs actual prompt, completion, and total tokens per successful request. Each Groq text prompt uses up to 6,600 characters of source excerpts and includes a shortened prior turn only for a follow-up. Reviewed answers skip model generation. Application windows reset on the minute and at midnight UTC. The per-process safeguards still cap concurrent requests and body size.
 
-The primary is `gemini-3.6-flash`, with `gemini-3.1-flash-lite` as the fallback. The server allows one fallback attempt on a retryable provider failure before any answer text has streamed. Auth failures and safety responses end the request without switching models. Both models use the same key, public evidence, and provider quota. The server records the model that produced the result.
+For local testing, `PU_LOCAL_TEST_ACCOUNT_EMAIL` grants one confirmed account at least 8 chats per minute, 100 chats per UTC day and 12 images per UTC day. This applies over a direct loopback connection with trusted proxy handling disabled. Shared model and per-process limits still apply.
+
+The default model is `gemini-3.1-flash-lite` for both text and image understanding. Set `GEMINI_FALLBACK_MODEL` to a different supported model to allow one fallback on a retryable provider error before any answer text has streamed. Duplicate model names are tried once. Auth failures and safety responses end the request without switching models. Both models use the same key, public evidence, and provider quota. The server records the model that produced the result.
 
 For direct connections, leave `PU_TRUSTED_PROXIES` empty. Behind a proxy, list only the trusted proxy addresses or subnets and ensure the proxy supplies the correct forwarding chain. The launcher rejects wildcard networks.
 
@@ -265,4 +267,35 @@ The root URL is an integration preview. The host page loads a small launcher, an
 
 The floating **Ask PU** button is provided by the script. An existing site button can open the same widget with the `data-pu-assistant-open` attribute. Use `PU_WIDGET_PARENT_ORIGINS` to list the exact HTTPS host origins permitted to embed `/widget`. The preview works from the assistant’s own origin without extra configuration. Add the assistant’s HTTPS `/widget` URL to the dedicated Supabase project's redirect allowlist for email confirmation. A same-site deployment, such as an assistant subdomain of the university site, is recommended for dependable browser session storage.
 
+On public PU pages, add `data-page-context` to the script tag. The widget passes the current PU origin and path, omitting query parameters and URL fragments. It uses the indexed copy of the page when available and never fetches the browser-supplied URL. For client-side navigation that uses `pushState`, dispatch `document.dispatchEvent(new Event('pu-assistant:page-changed'))` after each route change. Leave this feature off on student accounts, results portals, and staff pages.
+
+Closing the widget hides its iframe and preserves the current conversation and draft. New chat starts with a blank composer and clears the conversation on screen. A page reload or full navigation resets the widget. The widget has no history drawer. Signed-in text turns still go to Supabase under the existing access rules.
+
 The launcher uses a shadow root so host styles do not change its controls. The iframe isolates the chat from host markup, and its frame policy restricts which sites can embed it. Host CSP must allow the assistant origin for the embed script, stylesheet and frame. The widget serves pinned local builds of Marked 18.3.0, DOMPurify 3.5.0, and Supabase JS 2.120.0, with licenses in `src/static/vendor/`. Review these pins during dependency updates.
+
+## 11. Public-image pilot
+
+Install Tesseract with the English language data and set `PU_ENABLE_IMAGE_UPLOADS=1` in the signed-in pilot. Attach one public JPEG, PNG, or WebP up to 3 MiB and 12 megapixels, confirm the image is public, and ask an image-specific question. Crop the relevant region for a dense timetable. The app does not accept PDF, SVG, animated images, or remote image URLs through this flow.
+
+The server checks actual image bytes, normalizes orientation, bounds decoded dimensions, strips original metadata by re-encoding, and runs a short local OCR check for common private-record labels. A failed OCR operation blocks the request. OCR is a first-pass screen and can miss personal information, particularly in scans, handwriting, and other languages. Only submit public, non-sensitive materials. The provider named in the consent row receives the normalized image and question after these checks. Groq serves image analysis when selected. Gemini serves image analysis when Gemini or Ollama serves text. The app does not save the image, OCR text, question, or image-analysis reply to Supabase or its public index. Check the Gemini terms for provider-side processing.
+
+The image route is signed-in only. It uses the same IP, account, request-size and concurrency controls, adds four image analyses per verified account per UTC day, and counts every model attempt against the same inference quota. The widget labels image answers. For questions about published rules or requirements, it may also retrieve official excerpts. The source panel shows only documents cited by the answer with a verified quote from an indexed excerpt. A student asking if a private internship certificate qualifies should remove the attachment and ask which documents UIET accepts. Configure the feature separately from the staged text release.
+
+## 12. Run the pilot with Ollama
+
+Start the local Ollama service and install the text model.
+
+```sh
+OLLAMA_NO_CLOUD=1 ollama serve
+ollama pull qwen2.5:3b
+```
+
+Run those commands in separate terminals. Set `PU_LLM_PROVIDER=ollama` and `PU_OLLAMA_MODEL=qwen2.5:3b` for the signed-in pilot. Text requests go to Ollama on `127.0.0.1:11434`. Image analysis, when enabled, continues to use Gemini and requires a Gemini API key. The widget and server still apply account and IP quotas, public-image consent, OCR screening, and cited-evidence validation.
+
+The first answer after the model loads may take longer than subsequent answers. `/api/health` checks that the selected model is installed and reachable without running generation. Keep the Ollama port bound to loopback on the pilot host.
+
+Ollama selects evidence before composing the answer using a constrained response schema. The app validates each quote against its numbered excerpt and displays the reply after the complete structured object arrives. Gemini continues to stream text as it is generated.
+
+## Groq pilot
+
+Set `PU_LLM_PROVIDER=groq` and keep `GROQ_API_KEY` in the local environment. The pilot uses `openai/gpt-oss-20b` for evidence-checked text and `qwen/qwen3.8-27b` for public images. The vision model is a preview model. Monitor the Groq organization quota and keep the signed-in pilot throttles enabled. Replace the image model or re-evaluate its availability before a public release. For Gemini-specific regression tests, run `PU_LLM_PROVIDER=gemini python -m pytest -q`.

@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from src.config import CHUNKS_FILE, PROJECT_ROOT
+from src.evidence import is_usable_source
 from src.processors.cleaner import normalize_unicode
 from src.retriever import HybridRetriever
 from src.router import classify_query
@@ -107,7 +108,9 @@ def main() -> int:
                  if args.index_dir else HybridRetriever(args.chunks))
     if args.serving:
         def search(query, top_k):
-            return retriever.retrieve(query, top_k=min(top_k, classify_query(query).top_k))
+            return retriever.retrieve(
+                query, top_k=min(top_k, classify_query(query).top_k), candidate_filter=is_usable_source,
+            )
 
         label = "web context"
     elif args.hybrid:

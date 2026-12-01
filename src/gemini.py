@@ -9,7 +9,7 @@ from src.config import PROJECT_ROOT
 
 load_dotenv(PROJECT_ROOT / ".env")
 
-DEFAULT_MODEL = "gemini-3.6-flash"
+DEFAULT_MODEL = "gemini-3.1-flash-lite"
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
 
 

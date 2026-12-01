@@ -53,8 +53,8 @@ def test_sqlite_quota_is_atomic_across_connections(tmp_path, monkeypatch):
     monkeypatch.setattr("src.pilot.time.time", lambda: 120)
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = list(pool.map(lambda _: pilot.reserve([("same account", 60, 4)]), range(12)))
-    assert results.count(0) == 4
-    assert results.count(60) == 8
+    assert results.count(None) == 4
+    assert results.count((60, 60, "same account")) == 8
 
 
 def test_private_record_request_stops_before_retrieval(monkeypatch):
@@ -100,3 +100,71 @@ def test_deterministic_answer_outcomes(question, outcome, monkeypatch):
         response = client.post("/api/chat", json={"message": question})
     assert response.json()["outcome"] == outcome
     assert response.json()["citations"] == []
+
+
+def test_stream_answer_eval_uses_completed_answer_and_verified_sources():
+    from src.answer_eval import read_stream
+
+    result = read_stream([
+        'data: {"type":"token","token":"draft"}',
+        '',
+        'data: {"type":"citations","citations":[{"source_url":"https://puchd.ac.in/"}]}',
+        'data: {"type":"done","answer":"final","outcome":"complete"}',
+    ])
+    assert result["answer"] == "final"
+    assert result["citations"] == [{"source_url": "https://puchd.ac.in/"}]
+    with pytest.raises(ValueError, match="without a final answer"):
+        read_stream(['data: {"type":"token","token":"draft"}'])
+
+
+def test_daily_account_quota_reports_scope_and_reset(tmp_path, monkeypatch):
+    import asyncio
+
+    from fastapi import HTTPException
+
+    monkeypatch.setenv("PU_QUOTA_DB", str(tmp_path / "quota.sqlite3"))
+    monkeypatch.setattr("src.pilot.time.time", lambda: 68353)
+    limits = [("account:fixture", pilot.DAY, 1)]
+    asyncio.run(pilot.consume(limits))
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(pilot.consume(limits))
+    assert caught.value.status_code == 429
+    assert caught.value.detail == "You’ve reached your account’s daily chat limit."
+    assert caught.value.headers["Retry-After"] == "18047"
+
+
+def test_verified_local_tester_can_continue_when_network_quota_is_full(monkeypatch, tmp_path):
+    import asyncio
+    import hashlib
+
+    from fastapi import HTTPException, Request
+
+    monkeypatch.setenv("PU_PILOT_MODE", "1")
+    monkeypatch.setenv("PU_LOCAL_TEST_ACCOUNT_EMAIL", "tester@example.test")
+    monkeypatch.setenv("PU_QUOTA_DB", str(tmp_path / "quota.sqlite3"))
+    monkeypatch.setenv("SUPABASE_URL", "https://supabase.test")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.delenv("PU_TRUSTED_PROXIES", raising=False)
+    monkeypatch.setenv("PU_PILOT_IP_PER_DAY", "1")
+    digest = hashlib.sha256(b"127.0.0.1").hexdigest()
+    assert pilot.reserve([(f"ip:{digest}", pilot.DAY, 1)]) is None
+
+    def respond(request):
+        tester = request.headers["authorization"] == "Bearer tester"
+        return httpx.Response(200, json={
+            "id": "fixture-tester" if tester else "fixture-student",
+            "email": "tester@example.test" if tester else "student@example.test",
+            "email_confirmed_at": "2026-01-01T00:00:00Z",
+        })
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client_class(
+        transport=httpx.MockTransport(respond), **kwargs,
+    ))
+    scope = {"type": "http", "client": ("127.0.0.1", 50000)}
+    request = Request(scope)
+    asyncio.run(pilot.admission(request, "Bearer tester"))
+    assert request.state.pilot_test_account is True
+    with pytest.raises(HTTPException) as blocked:
+        asyncio.run(pilot.admission(Request(scope), "Bearer student"))
+    assert blocked.value.status_code == 429 and "network" in blocked.value.detail

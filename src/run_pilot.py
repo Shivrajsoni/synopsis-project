@@ -5,7 +5,7 @@ import os
 
 import uvicorn
 
-from src import gemini, pilot
+from src import llm, pilot
 
 
 def main():
@@ -16,8 +16,8 @@ def main():
     for network in proxy_networks:
         if ipaddress.ip_network(network, strict=False).prefixlen == 0:
             raise SystemExit("Trusted proxies must name specific addresses or subnets.")
-    if not pilot.enabled() or not gemini.api_key():
-        raise SystemExit("Set PU_PILOT_MODE=1 and configure Gemini before starting the pilot.")
+    if not pilot.enabled() or not llm.configured():
+        raise SystemExit("Set PU_PILOT_MODE=1 and configure the model provider before starting the pilot.")
     pilot.validate_settings()
     uvicorn.run(
         "src.server:app", host=os.getenv("PU_PILOT_HOST", "127.0.0.1"),

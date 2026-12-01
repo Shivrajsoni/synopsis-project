@@ -9,7 +9,7 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Set
+from typing import Any, Callable, Dict, List, Set
 
 # Ensure project root is in sys.path so script can run directly as `python src/...`
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -220,7 +220,8 @@ class HybridRetriever:
         rrf_k: int = 60,
         prefer_official: bool = True,
         dynamic_prune: bool = True,
-        min_score_ratio: float = 0.82
+        min_score_ratio: float = 0.82,
+        candidate_filter: Callable[[dict], bool] | None = None,
     ) -> List[Dict[str, Any]]:
         """
         Executes Reciprocal Rank Fusion (RRF) across Dense and Sparse retrieval
@@ -268,6 +269,14 @@ class HybridRetriever:
             })
 
         final_ranked.sort(key=lambda x: x["rrf_score"], reverse=True)
+
+        if candidate_filter:
+            unique = {}
+            for hit in final_ranked:
+                if candidate_filter(hit):
+                    # Keep the highest-ranked occurrence of an identical passage.
+                    unique.setdefault(hit["text"], hit)
+            final_ranked = list(unique.values())
 
         if dynamic_prune and final_ranked:
             return self.prune_context(final_ranked, min_score_ratio=min_score_ratio, max_k=top_k)

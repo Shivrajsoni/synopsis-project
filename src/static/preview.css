@@ -3,7 +3,7 @@ body { margin: 0; color: #2d2028; background: #f8f2ee; font: 16px/1.5 "Avenir Ne
 header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 18px clamp(20px, 6vw, 80px); border-bottom: 1px solid #dfd1d5; background: #fffaf7; }
 header > span { font-size: .85rem; color: #66535d; }
 .brand { display: flex; align-items: center; gap: 11px; font-weight: 700; }
-.brand span { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 50%; background: #751d42; color: white; font-family: Georgia, serif; }
+.brand img { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 50%; background: #751d42; color: white; font-family: Georgia, serif; }
 main { padding: clamp(60px, 14vh, 150px) clamp(20px, 6vw, 80px) 100px; }
 h1 { max-width: 12ch; margin: 0 0 17px; font: 600 clamp(3rem, 8vw, 6.2rem)/.98 Georgia, serif; letter-spacing: -.055em; }
 p { max-width: 38ch; margin: 0 0 25px; font-size: 1.12rem; color: #66535d; }
@@ -12,3 +12,5 @@ section { display: flex; flex-wrap: wrap; gap: 10px; max-width: 690px; margin-to
 a { color: #581430; text-decoration: none; padding: 12px 16px; border: 1px solid #dfd1d5; border-radius: 9px; background: #fffaf7; }
 a:hover, button:hover { filter: brightness(.94); }
 :focus-visible { outline: 2px solid #751d42; outline-offset: 3px; }
+
+.brand img { object-fit: contain; background: white; padding: 2px; }

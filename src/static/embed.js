@@ -19,7 +19,13 @@
     launcher.setAttribute('aria-controls', 'pu-widget-panel');
     launcher.setAttribute('aria-expanded', 'false');
     launcher.setAttribute('aria-label', 'Open PU Assistant');
-    launcher.innerHTML = '<span class="mark" aria-hidden="true">PU</span><span>Ask PU</span>';
+    const crest = document.createElement('img');
+    crest.className = 'mark';
+    crest.alt = '';
+    crest.src = new URL('pu-crest.jpg', script.src);
+    const label = document.createElement('span');
+    label.textContent = 'Ask PU';
+    launcher.append(crest, label);
     const frame = document.createElement('iframe');
     frame.id = 'pu-widget-panel';
     frame.className = 'panel';
@@ -37,6 +43,13 @@
     emergencyClose.hidden = true;
     let loaded = false;
     let ready = false;
+    function updatePageContext() {
+      // Opt in only on public pages. Never send host markup, search parameters or fragments.
+      const allowed = script.hasAttribute('data-page-context') &&
+        (location.hostname === 'puchd.ac.in' || location.hostname.endsWith('.puchd.ac.in'));
+      const url = allowed ? location.origin + location.pathname : null;
+      frame.contentWindow.postMessage({ type: 'pu-assistant:page', url }, origin);
+    }
     function setOpen(open, focus = true) {
       if (open && !frame.hasAttribute('src')) frame.src = widgetUrl.href;
       frame.hidden = !open;
@@ -44,6 +57,7 @@
       emergencyClose.hidden = !open || ready;
       launcher.setAttribute('aria-expanded', String(open));
       if (open) {
+        if (ready) updatePageContext();
         loading.textContent = loaded ? '' : 'Loading PU Assistant';
         if (focus) {
           frame.focus();
@@ -67,11 +81,14 @@
       if (event.origin !== origin || event.source !== frame.contentWindow) return;
       if (event.data?.type === 'pu-assistant:ready') {
         ready = true;
+        updatePageContext();
         emergencyClose.hidden = true;
       } else if (event.data?.type === 'pu-assistant:close' && !frame.hidden) {
         setOpen(false);
       }
     });
+    window.addEventListener('popstate', () => { if (ready) updatePageContext(); });
+    document.addEventListener('pu-assistant:page-changed', () => { if (ready) updatePageContext(); });
     shadow.append(stylesheet, launcher, frame, emergencyClose, loading);
     document.body.append(mountPoint);
     document.addEventListener('click', event => {

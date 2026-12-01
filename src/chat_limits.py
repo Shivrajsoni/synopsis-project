@@ -8,6 +8,8 @@ from collections import deque
 
 from starlette.responses import JSONResponse
 
+from src.image_input import MAX_IMAGE_BODY
+
 
 class ChatLimits:
     def __init__(
@@ -45,9 +47,10 @@ class ChatLimits:
         return None
 
     async def __call__(self, scope, receive, send):
+        path = scope.get("path", "").rstrip("/")
         if not (
             scope["type"] == "http" and scope["method"] == "POST"
-            and scope["path"].rstrip("/") in {"/api/chat", "/api/chat/stream"}
+            and path in {"/api/chat", "/api/chat/stream", "/api/chat/image"}
         ):
             await self.app(scope, receive, send)
             return
@@ -67,7 +70,8 @@ class ChatLimits:
         self.active += 1
         try:
             body = bytearray()
-            deadline = time.monotonic() + 5
+            max_body = MAX_IMAGE_BODY if path == "/api/chat/image" else self.max_body
+            deadline = time.monotonic() + (12 if path == "/api/chat/image" else 5)
             while True:
                 try:
                     event = await asyncio.wait_for(receive(), max(0.01, deadline - time.monotonic()))
@@ -77,7 +81,7 @@ class ChatLimits:
                 if event["type"] == "http.disconnect":
                     return
                 chunk = event.get("body", b"")
-                if len(body) + len(chunk) > self.max_body:
+                if len(body) + len(chunk) > max_body:
                     await reject(413, "The chat request is too large.")
                     return
                 body.extend(chunk)
