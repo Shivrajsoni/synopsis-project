@@ -1,301 +1,202 @@
-# Quickstart & Execution Guide: Panjab University RAG Assistant
+# Running PU Assistant
 
-This guide provides step-by-step instructions to set up, build, test, and run all components of the Panjab University & UIET RAG Assistant.
+Use this guide to run the signed-in examiner demo, validate a corpus update, and embed the widget. For the architecture and repository map, see [README.md](README.md).
 
----
+## 1. Set up the local environment
 
-## 1. Environment Setup
+Use Python 3.10 or later and Git. Node.js is needed for the JavaScript syntax check. Optional public image uploads require Tesseract with the English language data.
 
-### Prerequisites
-- **Python**: Version `3.10` or `3.11` (Python 3.11 recommended).
-- **Git**: Installed and configured.
-- **Ollama (optional for local CLI queries)**: Download from [ollama.com](https://ollama.com).
+From the repository root:
 
-### Step 1: Create and Activate Virtual Environment
 ```bash
-# macOS / Linux
 python3 -m venv .venv
 source .venv/bin/activate
+python -m pip install -r requirements.txt
+test -f .env || cp .env.example .env
 ```
 
-### Step 2: Install Dependencies
+Edit the existing `.env` file and restart the server after changes. Git ignores `.env` and generated corpus data. Keep provider keys on the server.
+
+| Setting | Value for the Groq demo |
+| --- | --- |
+| `PU_LLM_PROVIDER` | `groq` |
+| `GROQ_API_KEY` | Your Groq API key |
+| `SUPABASE_URL` | URL of the dedicated PU Assistant project |
+| `SUPABASE_PUBLISHABLE_KEY` | The project’s `sb_publishable_…` key |
+| `PU_ENABLE_IMAGE_UPLOADS` | `1` to enable public image uploads |
+| `PU_PILOT_HOST`, `PU_PILOT_PORT` | `127.0.0.1` and `8000` for the local demo |
+| `PU_CORPUS_SNAPSHOT` | Optional path to a complete corpus snapshot. Leave it unset to use the baseline index |
+
+Apply all [Supabase migrations](supabase/migrations) in filename order in the dedicated PU Assistant project, including the feedback check fix. Add the exact widget URL, `http://127.0.0.1:8000/widget` for the default local setup, to the project’s email confirmation redirect allowlist. Saved text chats and feedback use the signed-in account’s token and Supabase row-level security.
+
+## 2. Start and check the examiner demo
+
 ```bash
-# Install core runtime dependencies
-pip install -r requirements.txt
-
-# Install development & test dependencies
-pip install -r requirements-dev.txt
+PU_PILOT_MODE=1 python -m src.run_pilot
 ```
 
-### Step 3: Configure Environment Variables
-Copy `.env.example` to `.env`:
+In another terminal, check the server and corpus:
+
 ```bash
-cp .env.example .env
+curl -fsS http://127.0.0.1:8000/api/health
+curl -fsS http://127.0.0.1:8000/api/stats
 ```
-Set `GEMINI_API_KEY` in the repository-root `.env` for web chat and the Gemini CLI. `GEMINI_MODEL` defaults to `gemini-3.1-flash-lite`. Restart the server after changing the file. Keep the key in your local environment.
 
----
+Open the [local preview](http://127.0.0.1:8000/), open **Ask PU**, and sign in. Health reports the selected provider and its configuration or local model availability. Verify a cloud model key and quota by sending a question that uses generation.
 
-## 2. Knowledge Base & Vector Store Operations
+1. Ask “Can you give me the UIET B.E. CSE 7th sem syllabus for the 2023–2027 batch?” Confirm the source opens the official PDF at page 18. Follow up with “yes give me the PDF link”.
+2. Ask “Who is Dr Preeti Aggarwal?” or “Who teaches in UIET CSE?” Check the cited public faculty directory.
+3. On a saved reply, mark it helpful or report an issue. The report menu closes on selection, and the status confirms whether feedback saved.
+4. Close and reopen the widget to check that the current conversation and draft are still there. **New chat** clears the visible conversation. A full page reload starts a new widget view. Saved text turns remain in Supabase.
+5. If image uploads are enabled, attach a public class timetable and ask whether it matches the official schedule. For a dense timetable, crop the relevant region and keep the heading, day labels and time columns visible.
 
-The local corpus lives in `data/`, which Git ignores. A fresh checkout needs an approved corpus snapshot or a pipeline run before you can build the index.
+### Endpoints
 
-### Index Chunks into ChromaDB
+| Method and path | Purpose |
+| --- | --- |
+| `GET /`, `GET /widget` | Integration preview and embeddable chat |
+| `GET /api/health`, `GET /api/stats` | Provider readiness and corpus counts |
+| `GET /api/chat/config` | Widget sign-in, provider and feature configuration |
+| `POST /api/chat` | Single-turn JSON response |
+| `POST /api/chat/stream` | Server-Sent Events for chat, with the final answer and verified citations |
+| `POST /api/chat/image` | Signed-in analysis of a public image when enabled |
+| `PATCH /api/chat/turns/{turn_id}/feedback` | Feedback on an owned, saved turn |
+
+Signed-in mode requires a bearer token for the chat endpoints. Groq and Ollama return a complete structured answer for evidence validation. The signed-in widget buffers generated text until the server verifies the citations.
+
+## 3. Choose a model provider
+
+| `PU_LLM_PROVIDER` | Setup | Public image model |
+| --- | --- | --- |
+| `groq` | Set `GROQ_API_KEY`. Text uses `openai/gpt-oss-20b`. | `qwen/qwen3.8-27b` |
+| `gemini` | Set `GEMINI_API_KEY`. `GEMINI_MODEL` defaults to `gemini-3.1-flash-lite`. An eligible distinct `GEMINI_FALLBACK_MODEL` can handle retryable failures. | Configured Gemini model |
+| `ollama` | Start Ollama on loopback. `PU_OLLAMA_MODEL` defaults to `qwen2.5:3b`. | Gemini when enabled and configured |
+
+For Ollama, run each command in a separate terminal and then start the pilot with `PU_LLM_PROVIDER=ollama`:
+
+```bash
+OLLAMA_NO_CLOUD=1 ollama serve
+```
+
+```bash
+ollama pull qwen2.5:3b
+```
+
+Groq logs prompt, completion and total token counts for successful calls. Its text prompts use up to 6,600 characters of evidence excerpts and include one shortened prior turn for recognized follow-ups. Reviewed lookups skip inference. Provider quotas still apply separately from the app’s request limits.
+
+## 4. Use or refresh the corpus
+
+A fresh checkout can serve reviewed lookups. Full retrieval requires a corpus and its Chroma index. For the baseline, place the chunk file at `data/chunks/rag_chunks.jsonl` and the matching index in `data/chroma_db/`. If approved baseline chunks are available without an index, build the index:
+
 ```bash
 python -m src.vector_store
 ```
-*Output*: `✓ Successfully indexed 660 vectors into 'panjab_university_rag'.`
 
-### (Optional) Run Crawlers & Harvesters
-To fetch live data from university portals:
-```bash
-# 1. Harvest expanded UIET pages & official handbooks
-python src/deep_harvester.py
-
-# 2. Extract full faculty profiles & fee schedules
-python src/extract_full_faculty_and_institutes.py
-
-# 3. Recursive multi-perspective deep crawler
-python src/deep_crawler.py
-
-# 4. Rebuild chunks and re-index vector store
-python src/rebuild_all_chunks.py
-```
-
-### Preview Search Keywords Without Vector DB
-To verify chunk keywords and breadcrumbs directly against `rag_chunks.jsonl`:
-```bash
-python src/search_preview.py "PULEET entrance test eligibility"
-```
-
----
-
-## 3. Running the Web Application & Server
-
-The server provides a modern dark-mode single-page UI, Server-Sent Events (SSE) streaming, and REST APIs.
-
-### Start the Server
-```bash
-python -m uvicorn src.server:app --host 0.0.0.0 --port 8000 --reload
-```
-Open your browser and navigate to:
-```text
-http://localhost:8000
-```
-
-### API Endpoints
-- `GET /` — Web interface
-- `GET /api/stats` — Vector and document counts
-- `GET /api/health` — Gemini configuration status. A configured key still needs a chat request to verify provider access.
-- `POST /api/chat` — Synchronous chat endpoint
-- `POST /api/chat/stream` — SSE token streaming endpoint
-
----
-
-## 4. Running CLI Query Sessions
-
-The CLI engine (`src/rag_engine.py`) supports 4 switchable backends:
-
-### Backend 1: Local Ollama (optional)
-Ensure Ollama is running and has the model installed:
-```bash
-ollama run llama3.2:3b
-```
-Run query:
-```bash
-python -m src.rag_engine --backend ollama "What is the highest package in UIET placements?"
-```
-
-### Backend 2: Google Gemini Cloud
-```bash
-# Set GEMINI_API_KEY in the repository-root .env
-python -m src.rag_engine --backend gemini "What are the eligibility criteria for EWS freeship?"
-```
-
-### Backend 3: Groq Cloud (Ultra-Fast Llama 3.3 70B)
-```bash
-export GROQ_API_KEY="your-groq-key"
-python -m src.rag_engine --backend groq "How is admission conducted via JAC Chandigarh?"
-```
-
-### Backend 4: Deterministic Grounded Offline Mode (No LLM required)
-Works 100% offline with zero external API calls:
-```bash
-python -m src.rag_engine --backend offline "What is Shraman Foundation scholarship at UIET?"
-```
-
-### Interactive CLI Shell
-```bash
-python -m src.rag_engine
-```
-Type your queries at the prompt. Type `exit` or `quit` to exit.
-
----
-
-## 5. Testing & Quality Verification
-
-### Run Linter (Ruff)
-```bash
-ruff check src tests
-```
-
-### Run Unit & Integration Tests (Pytest)
-```bash
-pytest -v
-```
-
-### Run RAG Retrieval Evaluation Benchmark
-Evaluates Hit Rate @ K and Mean Reciprocal Rank (MRR) across real student queries:
-```bash
-python -m src.evaluator 3
-```
-
-## 6. Collect and validate a PU corpus snapshot
-
-Run from the repository root with the virtual environment active. The collector starts from the tracked `config/pu_sources.json` inventory. It follows permitted PU links and redirects up to the requested depth. Each run has a request budget and resumes from the manifest. `--refresh` revisits discovered URLs in crawl order. Add exact document URLs to the seed list to prioritize them.
+To collect public sources into a separate candidate snapshot:
 
 ```bash
 python -m src.collect_corpus --limit 90 --depth 2
 python -m src.build_corpus_snapshot
 ```
 
+The collector reads [the seed inventory](config/pu_sources.json), resumes from the manifest, and accepts `--refresh` for revisiting sources. Add exact official document URLs to the seed inventory to prioritize them.
+
 | Location | Contents |
 | --- | --- |
-| `data/corpus/manifest.json` | URL, discovery page, timestamps, publisher, content hash, academic session when detected, extraction status, and prior versions |
-| `data/corpus/originals/` | Content-addressed HTML, PDFs, documents, and images |
-| `data/corpus/clean/` | Extracted Markdown with section headings and PDF page markers |
-| `config/pu_reviewed/` | Manual Markdown corrections named by the original file’s SHA-256. A revised original requires a fresh review. |
-| `data/corpus/snapshots/` | Independently built candidate chunk files, vectors, and counts |
+| `data/corpus/manifest.json` | Source URLs, discovery, hashes, timestamps, and extraction status |
+| `data/corpus/originals/` | Downloaded public originals, including images |
+| `data/corpus/clean/` | Extracted Markdown with source structure and PDF page markers |
+| `config/pu_reviewed/` | Reviewed Markdown corrections keyed by original file hash |
+| `data/corpus/snapshots/` | Candidate chunks, Chroma index and build summary |
 
-Use the exact snapshot path printed by the build command in the following checks.
+Check session labels, tables, and page numbers against the originals before promoting a candidate. Archived images and unreviewed OCR do not become searchable evidence automatically. Use the exact snapshot path printed by the builder.
 
-```bash
-python -m src.corpus_eval --hybrid
-python -m src.corpus_eval --hybrid --chunks SNAPSHOT/rag_chunks.jsonl --index-dir SNAPSHOT/chroma
-```
+## 5. Test and promote changes
 
-The retrieval runner measures 16 evidence lookups and lists four clarification/abstention cases for future generation checks. Run hybrid evaluation with `--unpruned` to inspect ranking before the score cutoff, or `--serving` to apply web chat’s per-question context limit. These report whether a miss comes from the ranking or the passages actually shown to the model. Its nonzero exit means at least one required evidence passage missed the configured result window. Compare case-level outcomes as well as the overall score.
-
-For a candidate preview, start a separate server using the candidate snapshot path.
+Run the code checks:
 
 ```bash
-PU_CORPUS_SNAPSHOT=SNAPSHOT python -m uvicorn src.server:app --host 127.0.0.1 --port 8001
+python -m pip install -r requirements-dev.txt
+PU_LLM_PROVIDER=gemini python -m pytest -q
+ruff check src tests
+node --check src/static/chat.js
 ```
 
-Set `PU_CORPUS_SNAPSHOT` in `.env` and restart the normal server when the reviewed candidate is ready. Point the setting at the previous snapshot for rollback, or remove it to load the original index.
+Evaluate retrieval on both the baseline and the candidate. Set `pu_snapshot` to the actual directory printed by the snapshot builder.
 
-Archived images keep their source and discovery URLs. Scanned PDFs flagged for review and draft OCR output stay outside retrieval. Verify category headers, dates, and table cells against the original before supplying a corrected Markdown file.
+```bash
+pu_snapshot=data/corpus/snapshots/REPLACE_WITH_BUILT_SNAPSHOT
+python -m src.corpus_eval --cases evals/pu_heldout.jsonl --hybrid --serving
+python -m src.corpus_eval --cases evals/pu_heldout.jsonl --hybrid --serving \
+  --chunks "$pu_snapshot/rag_chunks.jsonl" --index-dir "$pu_snapshot/chroma"
+```
 
-## 7. Private saved chats
+Use `evals/pu_cases.jsonl` for the broader retrieval suite. Use `--unpruned` in place of `--serving` to diagnose whether evidence was ranked but dropped before generation. Review failures by question, evidence URL and page.
 
-Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `.env` for a dedicated Supabase project. Apply the migration under `supabase/migrations`, then restart the server. Add the local demo origin and the deployed app origin under **Authentication → URL Configuration → Redirect URLs** for signup confirmation. The browser uses a publishable key and the signed-in user's token. Both conversation tables enforce ownership with database row-level security.
+Start the signed-in candidate on a separate port:
 
-In the web UI, create an account or sign in, ask a question, and reopen the chat under **Chat History**. Signed-in chats retain complete answers and their citations. Follow-ups can use the three most recent completed turns for context. Feedback is optional and can be changed afterward. New Chat starts a separate conversation.
+```bash
+PU_PILOT_MODE=1 PU_PILOT_PORT=8001 PU_CORPUS_SNAPSHOT="$pu_snapshot" python -m src.run_pilot
+```
 
-To see where the assistant needs work, run an aggregate query in the dedicated project's SQL Editor. The result includes latency, fallback counts, and student feedback without showing conversation text.
+With a short-lived test account token in `PU_EVAL_ACCESS_TOKEN`, run:
+
+```bash
+python -m src.answer_eval --base-url http://127.0.0.1:8001 --stream
+```
+
+The runner checks expected outcomes, answer text patterns, source URLs and exact PDF pages. Use the local tester quota for a full run and leave headroom for shared provider quotas. A quota failure appears as HTTP 429. Review whether the cited passage actually supports the claim and whether the reply is useful. Verify sign-in, mobile layout, Stop and Retry, source links and feedback before inviting users.
+
+To promote, set `PU_CORPUS_SNAPSHOT` in the serving environment and restart. To roll back, restore the previous path and restart. Removing the setting restores the baseline.
+
+## 6. Quotas, privacy, and troubleshooting
+
+The pilot stores its durable quota counters in SQLite. Use a persistent `PU_QUOTA_DB` shared by server processes on one host. Use a centralized store before running on multiple hosts. Limits use fixed minute and UTC-day windows.
+
+| Signed-in pilot scope | Default per minute | Default per UTC day |
+| --- | ---: | ---: |
+| Client IP | 10 | 60 |
+| Account | 4 | 20 |
+| Shared model calls, including retries and fallbacks | 8 | 100 |
+| Image uploads per account | — | 4 |
+
+The per-process limits also apply, with defaults of 12 chat requests per IP per sliding minute, 60 total per sliding minute and four concurrent chat requests. `PU_LOCAL_TEST_ACCOUNT_EMAIL` raises the verified tester’s limits to at least 8 chats per minute, 100 per UTC day and 12 image uploads per UTC day on a direct loopback connection with no trusted proxies configured. Shared model and per-process limits still apply. Leave this setting empty for deployments.
+
+| Symptom | Check |
+| --- | --- |
+| Sign-in or conversation saving fails | Check the Supabase project URL, publishable key, redirect allowlist and repository migrations. |
+| Image button is missing | Check signed-in mode, `PU_ENABLE_IMAGE_UPLOADS=1`, `tesseract --list-langs` for `eng`, and the required provider key. Restart after configuration changes. |
+| The widget reports a chat limit | Check the account, network or shared limit named in the message. For HTTP 429, use `Retry-After` when present. A provider busy reply calls for checking upstream quotas and logs. |
+| A reply is temporarily unavailable | Check provider HTTP status and model logs. Use a reviewed lookup to check the widget independently of generation, then send an indexed question that needs the model. |
+| An official answer is missing | Check the active corpus in `/api/stats`, then confirm that the exact campus, programme, session, and document are present and retrieved. |
+
+**Public images.** Upload one public JPEG, PNG or WebP up to 3 MiB and 12 megapixels. The server normalizes the image, strips original metadata and runs local OCR for common private-record patterns. OCR can miss sensitive text, so use only public materials. Upload consent names the external provider. A reviewed timetable match can return directly from the local OCR result. Other image requests can send the normalized image and question to the selected provider. The application does not store image turns in Supabase or in the retrieval corpus.
+
+**Feedback metrics.** Use aggregate counts for saved chat feedback and use server logs for provider failures. The app saves completed text interactions, including clarifications and abstentions, while interrupted and fallback turns are skipped. In the dedicated project’s SQL editor:
 
 ```sql
 select
   model,
-  count(*) as turns,
-  count(*) filter (where outcome = 'fallback') as fallback_turns,
-  count(*) filter (where feedback = -1) as needs_improvement_votes,
+  count(*) as saved_turns,
   count(*) filter (where feedback = 1) as helpful_votes,
+  count(*) filter (where feedback_reason = 'answer') as answer_reports,
+  count(*) filter (where feedback_reason = 'evidence') as source_reports,
+  count(*) filter (where feedback_reason = 'interface') as interface_reports,
   round(avg(latency_ms)) as average_latency_ms
 from public.conversation_turns
 where created_at >= now() - interval '7 days'
 group by model
-order by turns desc;
+order by saved_turns desc;
 ```
 
-## 8. Chat safeguards
+## 7. Embed on the university site
 
-Both chat endpoints share a sliding one-minute limit of 12 requests per client IP, a process-wide limit of 60 requests per minute, and four concurrent requests by default. Oversized chat bodies receive HTTP 413. Rate exhaustion returns HTTP 429 with `Retry-After`. A full concurrency budget returns HTTP 503. An active stream occupies its slot until completion or disconnect.
-
-Use the environment settings in `.env.example` to tune a local or single-worker pilot. The limiter keys on the ASGI client address. Configure trusted proxy handling explicitly when deploying behind a proxy. The signed-in deployment adds durable quotas shared by workers on one host.
-
-The public answer cache and its reset endpoint were removed. The chat service rejects recognizable pasted secrets before retrieval or saved-chat creation. When retrieval has no passages, it asks for scope directly. This check is a first layer for common cases. Retrieved passages and prior turns are treated as untrusted text in the model prompt. Run the full-corpus evaluator separately from CI, which uses checked-in code and small fixtures without requiring the private local index.
-
-## 9. Signed-in free usage and release checks
-
-With the dedicated Supabase project and a Gemini free-tier key configured, run:
-
-```bash
-PU_PILOT_MODE=1 python -m src.run_pilot
-```
-
-Supabase verifies the account. The single-host deployment uses SQLite transactions to enforce quotas across processes. Keep all workers on the same host and point them to the same persistent `PU_QUOTA_DB` file. A failed quota write stops the request. Use a centralized store before deploying on multiple machines.
-
-| Scope | Per minute | Per UTC day |
-| --- | ---: | ---: |
-| Client IP | 10 | 60 |
-| Verified account | 4 | 20 |
-| Shared model calls, including fallback attempts | 8 | 100 |
-
-These are application limits. The model provider enforces its own quotas. Groq logs actual prompt, completion, and total tokens per successful request. Each Groq text prompt uses up to 6,600 characters of source excerpts and includes a shortened prior turn only for a follow-up. Reviewed answers skip model generation. Application windows reset on the minute and at midnight UTC. The per-process safeguards still cap concurrent requests and body size.
-
-For local testing, `PU_LOCAL_TEST_ACCOUNT_EMAIL` grants one confirmed account at least 8 chats per minute, 100 chats per UTC day and 12 images per UTC day. This applies over a direct loopback connection with trusted proxy handling disabled. Shared model and per-process limits still apply.
-
-The default model is `gemini-3.1-flash-lite` for both text and image understanding. Set `GEMINI_FALLBACK_MODEL` to a different supported model to allow one fallback on a retryable provider error before any answer text has streamed. Duplicate model names are tried once. Auth failures and safety responses end the request without switching models. Both models use the same key, public evidence, and provider quota. The server records the model that produced the result.
-
-For direct connections, leave `PU_TRUSTED_PROXIES` empty. Behind a proxy, list only the trusted proxy addresses or subnets and ensure the proxy supplies the correct forwarding chain. The launcher rejects wildcard networks.
-
-Apply the pilot feedback migration before testing saved history with this build. Users can report a source, answer, or interface problem. Track these separately from provider fallback and ungrounded turns.
-
-```sql
-select
-  count(*) filter (where feedback = -1 and feedback_reason = 'evidence') as source_reports,
-  count(*) filter (where feedback = -1 and feedback_reason = 'answer') as answer_reports,
-  count(*) filter (where feedback = -1 and feedback_reason = 'interface') as interface_reports,
-  count(*) filter (where outcome = 'fallback') as provider_fallbacks,
-  count(*) filter (where outcome = 'complete' and jsonb_array_length(citations) = 0) as no_source_turns
-from public.conversation_turns
-where created_at >= now() - interval '7 days';
-```
-
-Run the held-out retrieval evaluation on both snapshots with `--cases evals/pu_heldout.jsonl --hybrid --serving`, plus the appropriate candidate `--chunks` and `--index-dir`. Then run `python -m src.answer_eval --base-url http://127.0.0.1:8002` against a private candidate server. A signed-in pilot can use a short-lived test account token through `PU_EVAL_ACCESS_TOKEN`. The answer runner scores expected terms, outcome, and the exact PDF page. Human review is still needed to judge whether each citation actually supports the sentence.
-
-Before inviting students, walk through a saved chat on mobile, stop and retry a slow answer, open the PDF source, and submit one issue category. Review the aggregate counts and the case-level report before promoting a corpus snapshot.
-
-## 10. Embed the PU Assistant in the university site
-
-The root URL is an integration preview. The host page loads a small launcher, and the assistant itself loads inside an iframe when a visitor opens it. Add this script once to the university site template, using the HTTPS origin where the assistant is deployed.
+Deploy the assistant over HTTPS. Set `PU_WIDGET_PARENT_ORIGINS` to the exact approved host origins, separated by commas, and add the deployed `/widget` URL to the Supabase redirect allowlist. The host’s Content Security Policy must permit the assistant origin for the script, stylesheet and frame.
 
 ```html
 <script defer src="https://assistant.example.edu/static/embed.js"></script>
 ```
 
-The floating **Ask PU** button is provided by the script. An existing site button can open the same widget with the `data-pu-assistant-open` attribute. Use `PU_WIDGET_PARENT_ORIGINS` to list the exact HTTPS host origins permitted to embed `/widget`. The preview works from the assistant’s own origin without extra configuration. Add the assistant’s HTTPS `/widget` URL to the dedicated Supabase project's redirect allowlist for email confirmation. A same-site deployment, such as an assistant subdomain of the university site, is recommended for dependable browser session storage.
+The script adds the **Ask PU** launcher. Add `data-pu-assistant-open` to an existing host button to open the same widget. For public PU pages only, put `data-page-context` on the script tag to send the current origin and path. The widget omits query parameters and fragments, and the server reads the indexed public copy when available. Leave page context off private portals. In a client-side router, dispatch `document.dispatchEvent(new Event('pu-assistant:page-changed'))` after navigation.
 
-On public PU pages, add `data-page-context` to the script tag. The widget passes the current PU origin and path, omitting query parameters and URL fragments. It uses the indexed copy of the page when available and never fetches the browser-supplied URL. For client-side navigation that uses `pushState`, dispatch `document.dispatchEvent(new Event('pu-assistant:page-changed'))` after each route change. Leave this feature off on student accounts, results portals, and staff pages.
-
-Closing the widget hides its iframe and preserves the current conversation and draft. New chat starts with a blank composer and clears the conversation on screen. A page reload or full navigation resets the widget. The widget has no history drawer. Signed-in text turns still go to Supabase under the existing access rules.
-
-The launcher uses a shadow root so host styles do not change its controls. The iframe isolates the chat from host markup, and its frame policy restricts which sites can embed it. Host CSP must allow the assistant origin for the embed script, stylesheet and frame. The widget serves pinned local builds of Marked 18.3.0, DOMPurify 3.5.0, and Supabase JS 2.120.0, with licenses in `src/static/vendor/`. Review these pins during dependency updates.
-
-## 11. Public-image pilot
-
-Install Tesseract with the English language data and set `PU_ENABLE_IMAGE_UPLOADS=1` in the signed-in pilot. Attach one public JPEG, PNG, or WebP up to 3 MiB and 12 megapixels, confirm the image is public, and ask an image-specific question. Crop the relevant region for a dense timetable. The app does not accept PDF, SVG, animated images, or remote image URLs through this flow.
-
-The server checks actual image bytes, normalizes orientation, bounds decoded dimensions, strips original metadata by re-encoding, and runs a short local OCR check for common private-record labels. A failed OCR operation blocks the request. OCR is a first-pass screen and can miss personal information, particularly in scans, handwriting, and other languages. Only submit public, non-sensitive materials. The provider named in the consent row receives the normalized image and question after these checks. Groq serves image analysis when selected. Gemini serves image analysis when Gemini or Ollama serves text. The app does not save the image, OCR text, question, or image-analysis reply to Supabase or its public index. Check the Gemini terms for provider-side processing.
-
-The image route is signed-in only. It uses the same IP, account, request-size and concurrency controls, adds four image analyses per verified account per UTC day, and counts every model attempt against the same inference quota. The widget labels image answers. For questions about published rules or requirements, it may also retrieve official excerpts. The source panel shows only documents cited by the answer with a verified quote from an indexed excerpt. A student asking if a private internship certificate qualifies should remove the attachment and ask which documents UIET accepts. Configure the feature separately from the staged text release.
-
-## 12. Run the pilot with Ollama
-
-Start the local Ollama service and install the text model.
-
-```sh
-OLLAMA_NO_CLOUD=1 ollama serve
-ollama pull qwen2.5:3b
-```
-
-Run those commands in separate terminals. Set `PU_LLM_PROVIDER=ollama` and `PU_OLLAMA_MODEL=qwen2.5:3b` for the signed-in pilot. Text requests go to Ollama on `127.0.0.1:11434`. Image analysis, when enabled, continues to use Gemini and requires a Gemini API key. The widget and server still apply account and IP quotas, public-image consent, OCR screening, and cited-evidence validation.
-
-The first answer after the model loads may take longer than subsequent answers. `/api/health` checks that the selected model is installed and reachable without running generation. Keep the Ollama port bound to loopback on the pilot host.
-
-Ollama selects evidence before composing the answer using a constrained response schema. The app validates each quote against its numbered excerpt and displays the reply after the complete structured object arrives. Gemini continues to stream text as it is generated.
-
-## Groq pilot
-
-Set `PU_LLM_PROVIDER=groq` and keep `GROQ_API_KEY` in the local environment. The pilot uses `openai/gpt-oss-20b` for evidence-checked text and `qwen/qwen3.8-27b` for public images. The vision model is a preview model. Monitor the Groq organization quota and keep the signed-in pilot throttles enabled. Replace the image model or re-evaluate its availability before a public release. For Gemini-specific regression tests, run `PU_LLM_PROVIDER=gemini python -m pytest -q`.
+Leave `PU_TRUSTED_PROXIES` empty for direct connections. Behind a reverse proxy, set it to the exact trusted proxy IPs or CIDRs and verify the forwarded client address before opening access.
